@@ -1,0 +1,6 @@
+{
+  "name": "OptiCare ERP — Eye Hospital Supply Chain & Store Management",
+  "description": "Enterprise multi-tenant, multi-branch, and multi-warehouse Supply Chain, Inventory, Procurement, Pharmacy, Optical Shop, Optical Workshop, and Finance ERP for Ophthalmology Hospitals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

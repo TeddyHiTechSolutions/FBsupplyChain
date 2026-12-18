@@ -1,0 +1,688 @@
+// Production MySQL 8.0+ Prisma Schema for OptiCare Eye Hospital Supply Chain & Store ERP
+// Covers all 12 business modules with strict multi-tenant, branch, and warehouse isolation.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. ORGANIZATION, BRANCH, DEPARTMENT & RBAC
+// ============================================================================
+
+model Organization {
+  id               String   @id @default(cuid())
+  code             String   @unique @db.VarChar(32)
+  name             String   @db.VarChar(160)
+  taxId            String?  @map("tax_id") @db.VarChar(64)
+  currency         String   @default("USD") @db.VarChar(8)
+  costingMethod    String   @default("FEFO_WEIGHTED_AVG") @map("costing_method") @db.VarChar(32)
+  address          String?  @db.Text
+  phone            String?  @db.VarChar(40)
+  email            String?  @db.VarChar(120)
+  status           String   @default("ACTIVE") @db.VarChar(24)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  branches         Branch[]
+  users            User[]
+  roles            Role[]
+  products         Product[]
+  suppliers        Supplier[]
+  warehouses       Warehouse[]
+  chartOfAccounts  ChartOfAccount[]
+  approvalWorkflows ApprovalWorkflow[]
+
+  @@map("organizations")
+}
+
+model Branch {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(160)
+  isHeadOffice   Boolean  @default(false) @map("is_head_office")
+  docPrefix      String   @map("doc_prefix") @db.VarChar(16)
+  managerName    String?  @map("manager_name") @db.VarChar(120)
+  address        String?  @db.Text
+  phone          String?  @db.VarChar(40)
+  status         String   @default("ACTIVE") @db.VarChar(24)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+  departments    Department[]
+  businessUnits  BusinessUnit[]
+  warehouses     Warehouse[]
+  branchAccess   UserBranchAccess[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("branches")
+}
+
+model Department {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(120)
+  deptType       String   @map("dept_type") @db.VarChar(48) // CATARACT, RETINA, OT, OPD, LAB, STERILIZATION
+  costCenterCode String?  @map("cost_center_code") @db.VarChar(32)
+  status         String   @default("ACTIVE") @db.VarChar(24)
+
+  branch         Branch   @relation(fields: [branchId], references: [id])
+  requisitions   DepartmentRequisition[]
+
+  @@unique([branchId, code])
+  @@index([organizationId, branchId])
+  @@map("departments")
+}
+
+model BusinessUnit {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(120)
+  unitType       String   @map("unit_type") @db.VarChar(48) // CLINICAL, PHARMACY, OPTICAL_RETAIL, OPTICAL_WORKSHOP
+  status         String   @default("ACTIVE") @db.VarChar(24)
+
+  branch         Branch   @relation(fields: [branchId], references: [id])
+
+  @@unique([branchId, code])
+  @@map("business_units")
+}
+
+model User {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  email          String   @unique @db.VarChar(160)
+  fullName       String   @map("full_name") @db.VarChar(160)
+  passwordHash   String   @map("password_hash") @db.VarChar(255)
+  isSuperAdmin   Boolean  @default(false) @map("is_super_admin")
+  status         String   @default("ACTIVE") @db.VarChar(24)
+  lastLoginAt    DateTime? @map("last_login_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization   Organization          @relation(fields: [organizationId], references: [id])
+  userRoles      UserRole[]
+  branchAccess   UserBranchAccess[]
+  warehouseAccess UserWarehouseAccess[]
+
+  @@index([organizationId])
+  @@map("users")
+}
+
+model Role {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  code           String   @db.VarChar(48)
+  name           String   @db.VarChar(120)
+  description    String?  @db.Text
+
+  organization   Organization     @relation(fields: [organizationId], references: [id])
+  permissions    RolePermission[]
+  userRoles      UserRole[]
+
+  @@unique([organizationId, code])
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(cuid())
+  code        String @unique @db.VarChar(80)
+  module      String @db.VarChar(48)
+  description String @db.VarChar(255)
+  rolePerms   RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  roleId String @map("role_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserBranchAccess {
+  userId   String @map("user_id")
+  branchId String @map("branch_id")
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([userId, branchId])
+  @@map("user_branch_access")
+}
+
+model UserWarehouseAccess {
+  userId      String    @map("user_id")
+  warehouseId String    @map("warehouse_id")
+  canIssue    Boolean   @default(true) @map("can_issue")
+  canReceive  Boolean   @default(true) @map("can_receive")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@id([userId, warehouseId])
+  @@map("user_warehouse_access")
+}
+
+// ============================================================================
+// 2. WAREHOUSE & PRODUCT MASTER
+// ============================================================================
+
+model Warehouse {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(160)
+  warehouseType  String   @map("warehouse_type") @db.VarChar(48) // MEDICAL_STORE, PHARMACY, OPTICAL_SHOP, WORKSHOP, SURGICAL_STORE
+  managerName    String?  @map("manager_name") @db.VarChar(120)
+  status         String   @default("ACTIVE") @db.VarChar(24)
+
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  branch         Branch       @relation(fields: [branchId], references: [id])
+  zones          WarehouseZone[]
+  stockBalances  StockBalance[]
+  batches        ProductBatch[]
+  userAccess     UserWarehouseAccess[]
+
+  @@unique([branchId, code])
+  @@index([organizationId, branchId])
+  @@map("warehouses")
+}
+
+model WarehouseZone {
+  id          String   @id @default(cuid())
+  warehouseId String   @map("warehouse_id")
+  code        String   @db.VarChar(32)
+  name        String   @db.VarChar(120)
+  tempControl String?  @map("temp_control") @db.VarChar(48)
+
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  locations   WarehouseLocation[]
+
+  @@unique([warehouseId, code])
+  @@map("warehouse_zones")
+}
+
+model WarehouseLocation {
+  id          String @id @default(cuid())
+  warehouseId String @map("warehouse_id")
+  zoneId      String @map("zone_id")
+  rack        String @db.VarChar(32)
+  shelf       String @db.VarChar(32)
+  bin         String @db.VarChar(32)
+  code        String @db.VarChar(64)
+
+  zone        WarehouseZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@unique([warehouseId, code])
+  @@map("warehouse_locations")
+}
+
+model ProductCategory {
+  id             String  @id @default(cuid())
+  organizationId String  @map("organization_id")
+  code           String  @db.VarChar(32)
+  name           String  @db.VarChar(120)
+  domain         String  @db.VarChar(48) // PHARMACEUTICAL, SURGICAL_IOL, CONSUMABLE, OPTICAL_FRAME, OPTICAL_LENS, WORKSHOP_RAW
+
+  products       Product[]
+
+  @@unique([organizationId, code])
+  @@map("product_categories")
+}
+
+model UnitOfMeasure {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  code           String @db.VarChar(16)
+  name           String @db.VarChar(64)
+
+  @@unique([organizationId, code])
+  @@map("units_of_measure")
+}
+
+model Product {
+  id                String   @id @default(cuid())
+  organizationId    String   @map("organization_id")
+  categoryId        String   @map("category_id")
+  productCode       String   @map("product_code") @db.VarChar(48)
+  sku               String   @db.VarChar(64)
+  barcode           String?  @db.VarChar(64)
+  name              String   @db.VarChar(200)
+  genericName       String?  @map("generic_name") @db.VarChar(200)
+  manufacturer      String?  @db.VarChar(120)
+  brand             String?  @db.VarChar(120)
+  purchaseUom       String   @map("purchase_uom") @db.VarChar(24)
+  issueUom          String   @map("issue_uom") @db.VarChar(24)
+  conversionFactor  Decimal  @default(1) @map("conversion_factor") @db.Decimal(12, 4)
+  reorderLevel      Decimal  @default(10) @map("reorder_level") @db.Decimal(12, 2)
+  maxStock          Decimal  @default(500) @map("max_stock") @db.Decimal(12, 2)
+  batchTracked      Boolean  @default(true) @map("batch_tracked")
+  expiryTracked     Boolean  @default(true) @map("expiry_tracked")
+  serialTracked     Boolean  @default(false) @map("serial_tracked")
+  storageCondition  String?  @map("storage_condition") @db.VarChar(80)
+  standardCost      Decimal  @default(0) @map("standard_cost") @db.Decimal(14, 4)
+  sellingPrice      Decimal  @default(0) @map("selling_price") @db.Decimal(14, 4)
+  opticalAttributes Json?    @map("optical_attributes")
+  status            String   @default("ACTIVE") @db.VarChar(24)
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization      Organization     @relation(fields: [organizationId], references: [id])
+  category          ProductCategory  @relation(fields: [categoryId], references: [id])
+  batches           ProductBatch[]
+  stockBalances     StockBalance[]
+
+  @@unique([organizationId, sku])
+  @@index([organizationId, categoryId])
+  @@map("products")
+}
+
+// ============================================================================
+// 3. INVENTORY LEDGER & BATCHES
+// ============================================================================
+
+model ProductBatch {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  warehouseId    String   @map("warehouse_id")
+  productId      String   @map("product_id")
+  locationCode   String?  @map("location_code") @db.VarChar(64)
+  batchNumber    String   @map("batch_number") @db.VarChar(64)
+  serialNumber   String?  @map("serial_number") @db.VarChar(64)
+  expiryDate     DateTime? @map("expiry_date")
+  qtyOnHand      Decimal  @default(0) @map("qty_on_hand") @db.Decimal(14, 4)
+  qtyReserved    Decimal  @default(0) @map("qty_reserved") @db.Decimal(14, 4)
+  unitCost       Decimal  @default(0) @map("unit_cost") @db.Decimal(14, 4)
+  receivedAt     DateTime @default(now()) @map("received_at")
+
+  warehouse      Warehouse @relation(fields: [warehouseId], references: [id])
+  product        Product   @relation(fields: [productId], references: [id])
+
+  @@unique([warehouseId, productId, batchNumber])
+  @@index([organizationId, warehouseId, expiryDate])
+  @@map("product_batches")
+}
+
+model StockBalance {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  warehouseId    String   @map("warehouse_id")
+  productId      String   @map("product_id")
+  qtyOnHand      Decimal  @default(0) @map("qty_on_hand") @db.Decimal(14, 4)
+  qtyReserved    Decimal  @default(0) @map("qty_reserved") @db.Decimal(14, 4)
+  qtyInTransit   Decimal  @default(0) @map("qty_in_transit") @db.Decimal(14, 4)
+  avgUnitCost    Decimal  @default(0) @map("avg_unit_cost") @db.Decimal(14, 4)
+  reorderLevel   Decimal? @map("reorder_level") @db.Decimal(12, 2)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  warehouse      Warehouse @relation(fields: [warehouseId], references: [id])
+  product        Product   @relation(fields: [productId], references: [id])
+
+  @@unique([warehouseId, productId])
+  @@index([organizationId, branchId])
+  @@map("stock_balances")
+}
+
+model StockTransaction {
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  branchId        String   @map("branch_id")
+  warehouseId     String   @map("warehouse_id")
+  txNumber        String   @map("tx_number") @db.VarChar(64)
+  txType          String   @map("tx_type") @db.VarChar(48) // GRN, ISSUE, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN, PHARMACY_SALE, OPTICAL_SALE, WORKSHOP_ISSUE, REVERSAL
+  referenceType   String?  @map("reference_type") @db.VarChar(48)
+  referenceId     String?  @map("reference_id") @db.VarChar(64)
+  reversedTxId    String?  @map("reversed_tx_id") @db.VarChar(64)
+  notes           String?  @db.Text
+  postedBy        String   @map("posted_by") @db.VarChar(64)
+  postedAt        DateTime @default(now()) @map("posted_at")
+
+  items           StockTransactionItem[]
+
+  @@unique([organizationId, txNumber])
+  @@index([organizationId, branchId, warehouseId, postedAt])
+  @@map("stock_transactions")
+}
+
+model StockTransactionItem {
+  id             String   @id @default(cuid())
+  transactionId  String   @map("transaction_id")
+  productId      String   @map("product_id")
+  batchId        String?  @map("batch_id")
+  batchNumber    String?  @map("batch_number") @db.VarChar(64)
+  qtyDelta       Decimal  @map("qty_delta") @db.Decimal(14, 4)
+  unitCost       Decimal  @map("unit_cost") @db.Decimal(14, 4)
+  totalValue     Decimal  @map("total_value") @db.Decimal(16, 4)
+
+  transaction    StockTransaction @relation(fields: [transactionId], references: [id])
+
+  @@index([transactionId, productId])
+  @@map("stock_transaction_items")
+}
+
+// ============================================================================
+// 4. PROCUREMENT, TRANSFERS & DEPARTMENTS
+// ============================================================================
+
+model Supplier {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(160)
+  contactPerson  String?  @map("contact_person") @db.VarChar(120)
+  email          String?  @db.VarChar(160)
+  phone          String?  @db.VarChar(40)
+  paymentTerms   String   @default("NET_30") @map("payment_terms") @db.VarChar(32)
+  rating         Decimal  @default(5.0) @db.Decimal(3, 2)
+  status         String   @default("ACTIVE") @db.VarChar(24)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  purchaseOrders PurchaseOrder[]
+
+  @@unique([organizationId, code])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  warehouseId    String   @map("warehouse_id")
+  supplierId     String   @map("supplier_id")
+  poNumber       String   @map("po_number") @db.VarChar(64)
+  status         String   @default("DRAFT") @db.VarChar(32)
+  totalAmount    Decimal  @default(0) @map("total_amount") @db.Decimal(16, 2)
+  expectedDate   DateTime? @map("expected_date")
+  createdBy      String   @map("created_by") @db.VarChar(64)
+  approvedBy     String?  @map("approved_by") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  supplier       Supplier            @relation(fields: [supplierId], references: [id])
+  items          PurchaseOrderItem[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([organizationId, poNumber])
+  @@index([organizationId, branchId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(cuid())
+  purchaseOrderId String  @map("purchase_order_id")
+  productId       String  @map("product_id")
+  qtyOrdered      Decimal @map("qty_ordered") @db.Decimal(14, 4)
+  qtyReceived     Decimal @default(0) @map("qty_received") @db.Decimal(14, 4)
+  unitPrice       Decimal @map("unit_price") @db.Decimal(14, 4)
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_items")
+}
+
+model GoodsReceipt {
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  branchId        String   @map("branch_id")
+  warehouseId     String   @map("warehouse_id")
+  purchaseOrderId String   @map("purchase_order_id")
+  grnNumber       String   @map("grn_number") @db.VarChar(64)
+  qcStatus        String   @default("PASSED") @map("qc_status") @db.VarChar(24)
+  receivedBy      String   @map("received_by") @db.VarChar(64)
+  receivedAt      DateTime @default(now()) @map("received_at")
+
+  purchaseOrder   PurchaseOrder      @relation(fields: [purchaseOrderId], references: [id])
+  items           GoodsReceiptItem[]
+
+  @@unique([organizationId, grnNumber])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id             String    @id @default(cuid())
+  goodsReceiptId String    @map("goods_receipt_id")
+  productId      String    @map("product_id")
+  batchNumber    String    @map("batch_number") @db.VarChar(64)
+  expiryDate     DateTime? @map("expiry_date")
+  qtyReceived    Decimal   @map("qty_received") @db.Decimal(14, 4)
+  unitCost       Decimal   @map("unit_cost") @db.Decimal(14, 4)
+
+  goodsReceipt   GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+
+  @@map("goods_receipt_items")
+}
+
+model WarehouseTransfer {
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  transferNumber  String   @map("transfer_number") @db.VarChar(64)
+  fromBranchId    String   @map("from_branch_id")
+  fromWarehouseId String   @map("from_warehouse_id")
+  toBranchId      String   @map("to_branch_id")
+  toWarehouseId   String   @map("to_warehouse_id")
+  status          String   @default("DRAFT") @db.VarChar(32)
+  requestedBy     String   @map("requested_by") @db.VarChar(64)
+  dispatchedAt    DateTime? @map("dispatched_at")
+  receivedAt      DateTime? @map("received_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  items           WarehouseTransferItem[]
+
+  @@unique([organizationId, transferNumber])
+  @@map("warehouse_transfers")
+}
+
+model WarehouseTransferItem {
+  id            String  @id @default(cuid())
+  transferId    String  @map("transfer_id")
+  productId     String  @map("product_id")
+  qtyRequested  Decimal @map("qty_requested") @db.Decimal(14, 4)
+  qtyDispatched Decimal @default(0) @map("qty_dispatched") @db.Decimal(14, 4)
+  qtyReceived   Decimal @default(0) @map("qty_received") @db.Decimal(14, 4)
+  qtyDamaged    Decimal @default(0) @map("qty_damaged") @db.Decimal(14, 4)
+
+  transfer      WarehouseTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@map("warehouse_transfer_items")
+}
+
+model DepartmentRequisition {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  departmentId   String   @map("department_id")
+  warehouseId    String   @map("warehouse_id")
+  reqNumber      String   @map("req_number") @db.VarChar(64)
+  status         String   @default("PENDING") @db.VarChar(32)
+  requestedBy    String   @map("requested_by") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  department     Department @relation(fields: [departmentId], references: [id])
+
+  @@unique([organizationId, reqNumber])
+  @@map("department_requisitions")
+}
+
+// ============================================================================
+// 5. PHARMACY, OPTICAL SHOP & OPTICAL WORKSHOP
+// ============================================================================
+
+model OpticalCustomer {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  patientMrn     String?  @map("patient_mrn") @db.VarChar(48)
+  fullName       String   @map("full_name") @db.VarChar(160)
+  phone          String   @db.VarChar(40)
+  email          String?  @db.VarChar(160)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  prescriptions  OpticalPrescription[]
+  orders         OpticalOrder[]
+
+  @@index([organizationId, branchId])
+  @@map("optical_customers")
+}
+
+model OpticalPrescription {
+  id                   String   @id @default(cuid())
+  organizationId       String   @map("organization_id")
+  customerId           String   @map("customer_id")
+  prescribedBy         String   @map("prescribed_by") @db.VarChar(120)
+  rxDate               DateTime @map("rx_date")
+  binocularPd          Decimal? @map("binocular_pd") @db.Decimal(5, 2)
+  monocularPdOd        Decimal? @map("monocular_pd_od") @db.Decimal(5, 2)
+  monocularPdOs        Decimal? @map("monocular_pd_os") @db.Decimal(5, 2)
+  segmentHeight        Decimal? @map("segment_height") @db.Decimal(5, 2)
+  fittingHeight        Decimal? @map("fitting_height") @db.Decimal(5, 2)
+  frameA               Decimal? @map("frame_a") @db.Decimal(5, 2)
+  frameB               Decimal? @map("frame_b") @db.Decimal(5, 2)
+  frameDbl             Decimal? @map("frame_dbl") @db.Decimal(5, 2)
+  eyesJson             Json     @map("eyes_json") // OD & OS: SPH, CYL, AXIS, ADD, Prism, Base
+
+  customer             OpticalCustomer @relation(fields: [customerId], references: [id])
+
+  @@map("optical_prescriptions")
+}
+
+model OpticalOrder {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  warehouseId    String   @map("warehouse_id")
+  customerId     String   @map("customer_id")
+  prescriptionId String?  @map("prescription_id")
+  orderNumber    String   @map("order_number") @db.VarChar(64)
+  status         String   @default("CONFIRMED") @db.VarChar(32)
+  totalAmount    Decimal  @map("total_amount") @db.Decimal(14, 2)
+  paidAmount     Decimal  @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  customer       OpticalCustomer @relation(fields: [customerId], references: [id])
+  workshopJobs   WorkshopJob[]
+
+  @@unique([organizationId, orderNumber])
+  @@map("optical_orders")
+}
+
+model WorkshopJob {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  warehouseId    String   @map("warehouse_id")
+  opticalOrderId String?  @map("optical_order_id")
+  jobNumber      String   @map("job_number") @db.VarChar(64)
+  jobType        String   @default("CUSTOM_RX") @map("job_type") @db.VarChar(32) // CUSTOM_RX, READY_MADE_STOCK
+  priority       String   @default("NORMAL") @db.VarChar(24)
+  technicianName String?  @map("technician_name") @db.VarChar(120)
+  stage          String   @default("JOB_CARD_CREATED") @db.VarChar(48)
+  materialsIssued Boolean @default(false) @map("materials_issued")
+  qcPassed       Boolean? @map("qc_passed")
+  productionCost Decimal  @default(0) @map("production_cost") @db.Decimal(14, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  opticalOrder   OpticalOrder? @relation(fields: [opticalOrderId], references: [id])
+
+  @@unique([organizationId, jobNumber])
+  @@map("workshop_jobs")
+}
+
+// ============================================================================
+// 6. FINANCE, APPROVALS & AUDIT
+// ============================================================================
+
+model ChartOfAccount {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  code           String @db.VarChar(32)
+  name           String @db.VarChar(160)
+  accountType    String @map("account_type") @db.VarChar(32) // ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE
+
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  lines          JournalEntryLine[]
+
+  @@unique([organizationId, code])
+  @@map("chart_of_accounts")
+}
+
+model JournalEntry {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String   @map("branch_id")
+  entryNumber    String   @map("entry_number") @db.VarChar(64)
+  sourceModule   String   @map("source_module") @db.VarChar(48)
+  sourceId       String?  @map("source_id") @db.VarChar(64)
+  description    String   @db.VarChar(255)
+  postedBy       String   @map("posted_by") @db.VarChar(64)
+  postedAt       DateTime @default(now()) @map("posted_at")
+
+  lines          JournalEntryLine[]
+
+  @@unique([organizationId, entryNumber])
+  @@map("journal_entries")
+}
+
+model JournalEntryLine {
+  id             String  @id @default(cuid())
+  journalEntryId String  @map("journal_entry_id")
+  accountId      String  @map("account_id")
+  debit          Decimal @default(0) @db.Decimal(16, 2)
+  credit         Decimal @default(0) @db.Decimal(16, 2)
+  memo           String? @db.VarChar(255)
+
+  journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account        ChartOfAccount @relation(fields: [accountId], references: [id])
+
+  @@map("journal_entry_lines")
+}
+
+model ApprovalWorkflow {
+  id              String @id @default(cuid())
+  organizationId  String @map("organization_id")
+  name            String @db.VarChar(120)
+  transactionType String @map("transaction_type") @db.VarChar(48)
+  approvalMode    String @default("SEQUENTIAL") @map("approval_mode") @db.VarChar(24)
+  isActive        Boolean @default(true) @map("is_active")
+
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("approval_workflows")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  branchId       String?  @map("branch_id")
+  userId         String?  @map("user_id")
+  action         String   @db.VarChar(80)
+  entityType     String   @map("entity_type") @db.VarChar(64)
+  entityId       String?  @map("entity_id") @db.VarChar(64)
+  detailsJson    Json?    @map("details_json")
+  ipAddress      String?  @map("ip_address") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@map("audit_logs")
+}
