@@ -96,8 +96,27 @@ export function DocumentViewer({
               id="printable-thermal-sheet"
               className="w-full max-w-[320px] bg-white border border-slate-300 p-4 font-mono text-[11px] text-slate-900 space-y-2.5 shadow-sm"
             >
-              <div className="text-center border-b border-dashed border-slate-400 pb-2">
+              <div className="text-center border-b border-dashed border-slate-400 pb-2 space-y-0.5">
+                {orgSummary?.organization.logo_data_url && (
+                  <img
+                    src={orgSummary.organization.logo_data_url}
+                    alt={orgSummary.organization.name}
+                    className="h-9 max-w-[140px] object-contain mx-auto mb-1"
+                  />
+                )}
                 <div className="font-bold text-xs uppercase">{orgSummary?.organization.name || 'Eye Hospital Group'}</div>
+                {orgSummary?.organization.address && (
+                  <div className="text-[10px] text-slate-600">{orgSummary.organization.address}</div>
+                )}
+                {(orgSummary?.organization.tin || orgSummary?.organization.tax_id) && (
+                  <div className="text-[10px] text-slate-600">TIN: {orgSummary.organization.tin || orgSummary.organization.tax_id}</div>
+                )}
+                {orgSummary?.organization.vat_number && (
+                  <div className="text-[10px] text-slate-600">VAT: {orgSummary.organization.vat_number}</div>
+                )}
+                {orgSummary?.organization.phone && (
+                  <div className="text-[10px] text-slate-600">Tel: {orgSummary.organization.phone}</div>
+                )}
                 <div className="text-[10px] text-slate-600">{doc.branchName}</div>
                 <div className="text-[10px] font-semibold mt-1">{doc.docType}</div>
               </div>
@@ -157,15 +176,37 @@ export function DocumentViewer({
         ) : (
           <div id="printable-a4-sheet" className="p-4 sm:p-8 bg-white text-slate-900 space-y-5 sm:space-y-6 overflow-y-auto">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
-              <div className="flex items-center gap-3">
-                <svg viewBox="0 0 36 36" className="w-10 h-10 text-blue-800 shrink-0" fill="none">
-                  <rect width="36" height="36" rx="6" fill="#0F1E36" />
-                  <path d="M6 18C9.5 12 13.5 9.5 18 9.5C22.5 9.5 26.5 12 30 18C26.5 24 22.5 26.5 18 26.5C13.5 26.5 9.5 24 6 18Z" stroke="#60A5FA" strokeWidth="2" />
-                  <circle cx="18" cy="18" r="4" fill="#FFFFFF" />
-                </svg>
+              <div className="flex items-start gap-3">
+                {orgSummary?.organization.logo_data_url ? (
+                  <img
+                    src={orgSummary.organization.logo_data_url}
+                    alt={orgSummary.organization.name}
+                    className="h-12 max-w-[110px] object-contain rounded border border-slate-200 bg-white p-1 shrink-0"
+                  />
+                ) : (
+                  <svg viewBox="0 0 36 36" className="w-10 h-10 text-blue-800 shrink-0" fill="none">
+                    <rect width="36" height="36" rx="6" fill="#0F1E36" />
+                    <path d="M6 18C9.5 12 13.5 9.5 18 9.5C22.5 9.5 26.5 12 30 18C26.5 24 22.5 26.5 18 26.5C13.5 26.5 9.5 24 6 18Z" stroke="#60A5FA" strokeWidth="2" />
+                    <circle cx="18" cy="18" r="4" fill="#FFFFFF" />
+                  </svg>
+                )}
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-slate-900">{orgSummary?.organization.name || 'Eye Hospital Group'}</h2>
-                  <p className="text-xs text-slate-600">Branch: {doc.branchName} · Ophthalmology Supply Chain & Clinical ERP</p>
+                  <p className="text-xs text-slate-600">Branch: {doc.branchName} · Currency: {orgSummary?.organization.currency || 'USD'}</p>
+                  {orgSummary?.organization.address && (
+                    <p className="text-[11px] text-slate-600 mt-0.5">{orgSummary.organization.address}</p>
+                  )}
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600 mt-0.5">
+                    {(orgSummary?.organization.tin || orgSummary?.organization.tax_id) && (
+                      <span>TIN: <span className="font-mono font-medium text-slate-800">{orgSummary.organization.tin || orgSummary.organization.tax_id}</span></span>
+                    )}
+                    {orgSummary?.organization.vat_number && (
+                      <span>VAT: <span className="font-mono font-medium text-slate-800">{orgSummary.organization.vat_number}</span></span>
+                    )}
+                    {orgSummary?.organization.phone && <span>Tel: {orgSummary.organization.phone}</span>}
+                    {orgSummary?.organization.email && <span>{orgSummary.organization.email}</span>}
+                    {orgSummary?.organization.website && <span>{orgSummary.organization.website}</span>}
+                  </div>
                 </div>
               </div>
               <div className="sm:text-right">

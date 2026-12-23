@@ -10,7 +10,7 @@ import { issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory
 const router = Router();
 router.use(requireAuth);
 
-router.get('/overview', (req, res) => {
+router.get('/overview', requirePermission('procurement:read', 'suppliers:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const requisitions = queryAll(
     `SELECT pr.*, w.name AS warehouse_name, b.name AS branch_name, u.full_name AS requester_name

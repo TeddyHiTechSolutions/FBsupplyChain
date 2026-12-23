@@ -16,6 +16,8 @@ import {
   CheckSquare,
   BarChart3,
   ShieldCheck,
+  Settings,
+  KeyRound,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,22 +26,29 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Executive Dashboard', icon: LayoutDashboard },
-  { to: '/organization', label: 'Org & Branches', icon: Building2 },
-  { to: '/products', label: 'Product Master', icon: Package },
-  { to: '/warehouses', label: 'Warehouses & Bins', icon: Warehouse },
-  { to: '/inventory', label: 'Inventory Ledger', icon: Boxes },
-  { to: '/procurement', label: 'Procurement & GRN', icon: ShoppingCart },
-  { to: '/transfers', label: 'Stock Transfers', icon: ArrowLeftRight },
-  { to: '/departments', label: 'Dept Inventory', icon: Stethoscope },
-  { to: '/pharmacy', label: 'Eye Pharmacy POS', icon: Pill },
-  { to: '/optical', label: 'Optical Shop & POS', icon: Glasses },
-  { to: '/workshop', label: 'Optical Workshop & QC', icon: Wrench },
-  { to: '/finance', label: 'Finance & GL', icon: Landmark },
-  { to: '/approvals', label: 'Approval Engine', icon: CheckSquare },
-  { to: '/reports', label: 'Reports & Analytics', icon: BarChart3 },
-  { to: '/security', label: 'Users & Audit Trail', icon: ShieldCheck },
+const NAV_ITEMS: Array<{
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  permissions?: string[];
+}> = [
+  { to: '/', label: 'Executive Dashboard', icon: LayoutDashboard, permissions: ['dashboard:read', 'org:read'] },
+  { to: '/organization', label: 'Org & Branches', icon: Building2, permissions: ['system_config:read', 'org:read'] },
+  { to: '/products', label: 'Product Master', icon: Package, permissions: ['products:read', 'inventory:read'] },
+  { to: '/warehouses', label: 'Warehouses & Bins', icon: Warehouse, permissions: ['warehouses:read', 'inventory:read'] },
+  { to: '/inventory', label: 'Inventory Ledger', icon: Boxes, permissions: ['inventory:read'] },
+  { to: '/procurement', label: 'Procurement & GRN', icon: ShoppingCart, permissions: ['procurement:read', 'suppliers:read'] },
+  { to: '/transfers', label: 'Stock Transfers', icon: ArrowLeftRight, permissions: ['transfers:read', 'warehouses:read', 'inventory:read'] },
+  { to: '/departments', label: 'Dept Inventory', icon: Stethoscope, permissions: ['departments:read', 'inventory:read'] },
+  { to: '/pharmacy', label: 'Eye Pharmacy POS', icon: Pill, permissions: ['pharmacy:read', 'sales_pos:read'] },
+  { to: '/optical', label: 'Optical Shop & POS', icon: Glasses, permissions: ['optical:read', 'sales_pos:read'] },
+  { to: '/workshop', label: 'Optical Workshop & QC', icon: Wrench, permissions: ['workshop:read'] },
+  { to: '/finance', label: 'Finance & GL', icon: Landmark, permissions: ['finance:read'] },
+  { to: '/approvals', label: 'Approval Engine', icon: CheckSquare, permissions: ['approvals:act', 'system_config:read', 'dashboard:read'] },
+  { to: '/reports', label: 'Reports & Analytics', icon: BarChart3, permissions: ['reports:read'] },
+  { to: '/company-settings', label: 'App Settings', icon: Settings, permissions: ['company_settings:read', 'company_settings:update', 'company_settings:manage', 'org:write', 'products:write'] },
+  { to: '/rbac', label: 'Roles & Permissions', icon: KeyRound, permissions: ['roles:read', 'roles:manage', 'users:read', 'users:manage'] },
+  { to: '/security', label: 'Users & Audit Trail', icon: ShieldCheck, permissions: ['users:read', 'roles:read', 'org:read'] },
 ];
 
 export function ErpLayout({ children }: { children: React.ReactNode }) {
@@ -50,6 +59,7 @@ export function ErpLayout({ children }: { children: React.ReactNode }) {
     selectedWarehouseId,
     setSelectedBranchId,
     setSelectedWarehouseId,
+    can,
     logout,
   } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
@@ -57,6 +67,7 @@ export function ErpLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.permissions || can(...item.permissions));
   const currentNav = NAV_ITEMS.find((n) => n.to === location.pathname) || NAV_ITEMS[0];
   const filteredWarehouses =
     orgSummary?.warehouses.filter((w) => !selectedBranchId || w.branch_id === selectedBranchId) || [];
@@ -85,22 +96,32 @@ export function ErpLayout({ children }: { children: React.ReactNode }) {
       }}
       className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
     >
-      <svg viewBox="0 0 28 28" className="w-7 h-7 shrink-0" fill="none">
-        <rect width="28" height="28" rx="6" fill="#1D4ED8" />
-        <path
-          d="M5 14C7.8 9.5 10.8 7.5 14 7.5C17.2 7.5 20.2 9.5 23 14C20.2 18.5 17.2 20.5 14 20.5C10.8 20.5 7.8 18.5 5 14Z"
-          stroke="#FFFFFF"
-          strokeWidth="1.75"
+      {orgSummary?.organization.logo_data_url ? (
+        <img
+          src={orgSummary.organization.logo_data_url}
+          alt={orgSummary.organization.name}
+          className="w-7 h-7 rounded bg-white object-contain p-0.5 shrink-0"
         />
-        <circle cx="14" cy="14" r="3" fill="#FFFFFF" />
-      </svg>
-      <span className="font-semibold text-sm tracking-tight text-white">OptiCare ERP</span>
+      ) : (
+        <svg viewBox="0 0 28 28" className="w-7 h-7 shrink-0" fill="none">
+          <rect width="28" height="28" rx="6" fill="#1D4ED8" />
+          <path
+            d="M5 14C7.8 9.5 10.8 7.5 14 7.5C17.2 7.5 20.2 9.5 23 14C20.2 18.5 17.2 20.5 14 20.5C10.8 20.5 7.8 18.5 5 14Z"
+            stroke="#FFFFFF"
+            strokeWidth="1.75"
+          />
+          <circle cx="14" cy="14" r="3" fill="#FFFFFF" />
+        </svg>
+      )}
+      <span className="font-semibold text-sm tracking-tight text-white truncate max-w-[160px]">
+        {orgSummary?.organization.name || 'OptiCare ERP'}
+      </span>
     </button>
   );
 
   const renderNavLinks = (isCollapsed: boolean) => (
     <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-      {NAV_ITEMS.map((item) => {
+      {visibleNavItems.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink
@@ -128,7 +149,11 @@ export function ErpLayout({ children }: { children: React.ReactNode }) {
       {!isCollapsed && user && (
         <div className="mb-2">
           <div className="text-xs font-semibold text-white truncate">{user.fullName}</div>
-          <div className="text-[11px] text-slate-400 truncate">{user.roleCode.replace(/_/g, ' ')}</div>
+          <div className="text-[11px] text-slate-400 truncate">
+            {user.roleNames && user.roleNames.length > 1
+              ? `${user.roleNames[0]} +${user.roleNames.length - 1}`
+              : user.roleNames?.[0] || user.roleCode.replace(/_/g, ' ')}
+          </div>
         </div>
       )}
       <button

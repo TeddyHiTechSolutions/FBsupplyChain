@@ -39,6 +39,7 @@ export function applySqliteSchema(db: DatabaseSync): void {
       name TEXT NOT NULL,
       dept_type TEXT NOT NULL,
       cost_center_code TEXT,
+      head_user_id TEXT,
       status TEXT NOT NULL DEFAULT 'ACTIVE',
       UNIQUE(branch_id, code)
     );
@@ -1188,6 +1189,7 @@ export function applySqliteSchema(db: DatabaseSync): void {
     }
   };
 
+  ensureColumn('departments', 'head_user_id', 'TEXT');
   ensureColumn('products', 'image_url', 'TEXT');
   ensureColumn('products', 'wholesale_price', 'REAL NOT NULL DEFAULT 0');
 
@@ -1275,4 +1277,129 @@ export function applySqliteSchema(db: DatabaseSync): void {
   ensureColumn('workshop_material_issues', 'batch_number', 'TEXT');
   ensureColumn('workshop_material_issues', 'notes', 'TEXT');
   ensureColumn('workshop_material_issues', 'status', "TEXT NOT NULL DEFAULT 'ACTIVE'");
+
+  // Company Settings extensions on organizations
+  ensureColumn('organizations', 'tin', 'TEXT');
+  ensureColumn('organizations', 'vat_number', 'TEXT');
+  ensureColumn('organizations', 'website', 'TEXT');
+  ensureColumn('organizations', 'logo_data_url', 'TEXT');
+  ensureColumn('organizations', 'updated_at', 'TEXT');
+
+  // Enhanced RBAC metadata on roles
+  ensureColumn('roles', 'description', 'TEXT');
+  ensureColumn('roles', 'is_system', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('roles', 'created_at', 'TEXT');
+  ensureColumn('roles', 'updated_at', 'TEXT');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS permissions (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      module_code TEXT NOT NULL,
+      module_name TEXT NOT NULL,
+      action_code TEXT NOT NULL,
+      action_label TEXT NOT NULL,
+      description TEXT,
+      is_legacy INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS role_permissions (
+      role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+      permission_code TEXT NOT NULL,
+      granted_at TEXT NOT NULL,
+      PRIMARY KEY(role_id, permission_code)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_roles (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+      assigned_by TEXT,
+      assigned_at TEXT NOT NULL,
+      PRIMARY KEY(user_id, role_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_permissions_module ON permissions(module_code);
+    CREATE INDEX IF NOT EXISTS idx_role_permissions_role ON role_permissions(role_id);
+    CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
+    CREATE INDEX IF NOT EXISTS idx_user_roles_role ON user_roles(role_id);
+  `);
+
+  // Dynamic Product Category Management & Product Code Range Configuration
+  ensureColumn('product_categories', 'description', 'TEXT');
+  ensureColumn('product_categories', 'code_prefix', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('product_categories', 'code_start', 'INTEGER');
+  ensureColumn('product_categories', 'code_end', 'INTEGER');
+  ensureColumn('product_categories', 'next_code', 'INTEGER');
+  ensureColumn('product_categories', 'code_padding', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('product_categories', 'auto_generate_code', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('product_categories', 'allow_manual_code', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('product_categories', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('product_categories', 'created_at', 'TEXT');
+  ensureColumn('product_categories', 'updated_at', 'TEXT');
+  ensureColumn('products', 'item_domain', 'TEXT');
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_product_categories_org_active ON product_categories(organization_id, is_active);
+    CREATE INDEX IF NOT EXISTS idx_product_categories_org_range ON product_categories(organization_id, code_start, code_end);
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_products_org_code ON products(organization_id, product_code);
+
+    CREATE TABLE IF NOT EXISTS stock_item_requests (
+      id TEXT PRIMARY KEY,
+      organization_id TEXT NOT NULL REFERENCES organizations(id),
+      branch_id TEXT NOT NULL REFERENCES branches(id),
+      warehouse_id TEXT REFERENCES warehouses(id),
+      department_id TEXT REFERENCES departments(id),
+      department_name TEXT NOT NULL,
+      request_number TEXT NOT NULL,
+      request_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'DRAFT',
+      currency TEXT NOT NULL DEFAULT 'USD',
+      grand_total REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      requested_by_user_id TEXT,
+      requested_by_name TEXT NOT NULL,
+      requested_at TEXT,
+      issued_by_user_id TEXT,
+      issued_by_name TEXT,
+      issued_at TEXT,
+      approved_by_user_id TEXT,
+      approved_by_name TEXT,
+      approved_at TEXT,
+      approval_request_id TEXT,
+      rejection_reason TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(organization_id, request_number)
+    );
+
+    CREATE TABLE IF NOT EXISTS stock_item_request_items (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES stock_item_requests(id) ON DELETE CASCADE,
+      line_no INTEGER NOT NULL,
+      product_id TEXT REFERENCES products(id),
+      item_code TEXT NOT NULL,
+      item_description TEXT NOT NULL,
+      uom TEXT NOT NULL,
+      qty REAL NOT NULL,
+      unit_price REAL NOT NULL DEFAULT 0,
+      total_price REAL NOT NULL DEFAULT 0,
+      notes TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sir_org_date ON stock_item_requests(organization_id, request_date);
+    CREATE INDEX IF NOT EXISTS idx_sir_org_status ON stock_item_requests(organization_id, status);
+    CREATE INDEX IF NOT EXISTS idx_sir_items_request ON stock_item_request_items(request_id, line_no);
+
+    CREATE TABLE IF NOT EXISTS user_department_access (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+      can_request INTEGER NOT NULL DEFAULT 1,
+      can_manage INTEGER NOT NULL DEFAULT 0,
+      assigned_by TEXT,
+      assigned_at TEXT NOT NULL,
+      PRIMARY KEY(user_id, department_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_dept_access_user ON user_department_access(user_id);
+    CREATE INDEX IF NOT EXISTS idx_user_dept_access_dept ON user_department_access(department_id);
+  `);
 }

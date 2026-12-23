@@ -76,11 +76,10 @@ export function OpticalCatalogPricingTab({ onPrintDoc }: { onPrintDoc: (doc: Pri
 
   const createFrame = useMutation({
     mutationFn: () =>
-      apiRequest('/api/optical/frames', {
+      apiRequest<{ id: string; productCode: string; sku: string }>('/api/optical/frames', {
         method: 'POST',
         body: {
-          productCode: fSku || `FRM-${Date.now().toString().slice(-4)}`,
-          sku: fSku || `OPT-FRM-${Date.now().toString().slice(-4)}`,
+          sku: fSku.trim() || undefined,
           barcode: `8907${Date.now().toString().slice(-8)}`,
           name: fName,
           brand: fBrand,
@@ -95,23 +94,23 @@ export function OpticalCatalogPricingTab({ onPrintDoc }: { onPrintDoc: (doc: Pri
           openingStock: 10,
         },
       }),
-    onSuccess: () => {
-      setMsg('New optical frame added to catalog & stocked in dispensary.');
+    onSuccess: (res) => {
+      setMsg(`New optical frame added with code ${res.productCode} (SKU ${res.sku}) & stocked in dispensary.`);
       setFSku('');
       setFName('');
       void qc.invalidateQueries({ queryKey: ['optical-catalog-mgr'] });
       void qc.invalidateQueries({ queryKey: ['optical-pos-catalog'] });
+      void qc.invalidateQueries({ queryKey: ['product-categories-settings'] });
     },
     onError: (e: Error) => setMsg(e.message),
   });
 
   const createLens = useMutation({
     mutationFn: () =>
-      apiRequest('/api/optical/lenses', {
+      apiRequest<{ id: string; productCode: string; sku: string }>('/api/optical/lenses', {
         method: 'POST',
         body: {
-          productCode: lSku || `LNS-${Date.now().toString().slice(-4)}`,
-          sku: lSku || `OPT-LNS-${Date.now().toString().slice(-4)}`,
+          sku: lSku.trim() || undefined,
           name: lName,
           lensType: lType,
           lensIndex: lIndex,
@@ -122,12 +121,13 @@ export function OpticalCatalogPricingTab({ onPrintDoc }: { onPrintDoc: (doc: Pri
           openingStock: 12,
         },
       }),
-    onSuccess: () => {
-      setMsg('New optical lens specification added.');
+    onSuccess: (res) => {
+      setMsg(`New optical lens added with code ${res.productCode} (SKU ${res.sku}).`);
       setLSku('');
       setLName('');
       void qc.invalidateQueries({ queryKey: ['optical-catalog-mgr'] });
       void qc.invalidateQueries({ queryKey: ['optical-pos-catalog'] });
+      void qc.invalidateQueries({ queryKey: ['product-categories-settings'] });
     },
     onError: (e: Error) => setMsg(e.message),
   });

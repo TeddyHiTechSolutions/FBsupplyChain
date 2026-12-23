@@ -17,6 +17,8 @@ import { OpticalPage } from './pages/OpticalPage';
 import { WorkshopPage } from './pages/WorkshopPage';
 import { FinancePage } from './pages/FinancePage';
 import { ApprovalsPage, ReportsPage, SecurityPage } from './pages/ApprovalsReportsSecurityPages';
+import { CompanySettingsPage } from './pages/CompanySettingsPage';
+import { RbacPage } from './pages/RbacPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,7 +30,7 @@ const queryClient = new QueryClient({
 });
 
 function AppShell() {
-  const { user, loading } = useAuth();
+  const { user, loading, can } = useAuth();
 
   if (loading) {
     return (
@@ -42,10 +44,16 @@ function AppShell() {
     return <AuthPage />;
   }
 
+  const canViewDashboard = can('dashboard:read', 'org:read');
+  const homePath = canViewDashboard ? '/' : can('departments:read') ? '/departments' : '/departments';
+
   return (
     <ErpLayout>
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
+        <Route
+          path="/"
+          element={canViewDashboard ? <DashboardPage /> : <Navigate to={homePath} replace />}
+        />
         <Route path="/organization" element={<OrganizationPage />} />
         <Route path="/products" element={<ProductsPage />} />
         <Route path="/warehouses" element={<WarehousesPage />} />
@@ -59,8 +67,11 @@ function AppShell() {
         <Route path="/finance" element={<FinancePage />} />
         <Route path="/approvals" element={<ApprovalsPage />} />
         <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/company-settings" element={<CompanySettingsPage />} />
+        <Route path="/app-settings" element={<CompanySettingsPage />} />
+        <Route path="/rbac" element={<RbacPage />} />
         <Route path="/security" element={<SecurityPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to={homePath} replace />} />
       </Routes>
     </ErpLayout>
   );

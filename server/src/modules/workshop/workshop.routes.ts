@@ -27,7 +27,7 @@ export const WORKSHOP_STAGES = [
   'CANCELLED',
 ] as const;
 
-router.get('/jobs', (req, res) => {
+router.get('/jobs', requirePermission('workshop:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   seedOpticalSuiteData(orgId);
 

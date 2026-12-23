@@ -25,4 +25,16 @@ export const env = {
       : runtimeRefreshSecret,
   adminBootstrapPasscode: (process.env.ADMIN_BOOTSTRAP_PASSCODE || '').trim(),
   appUrl: (process.env.APP_URL || '').trim(),
+  mysql: {
+    host: (process.env.MYSQL_HOST || '').trim(),
+    port: Number((process.env.MYSQL_PORT || '3306').trim()) || 3306,
+    database: (process.env.MYSQL_DATABASE_NAME || process.env.MYSQL_NAME || '').trim(),
+    user: (process.env.MYSQL_USER || '').trim(),
+    password: process.env.MYSQL_PASSWORD || '',
+    poolSize: Math.max(1, Math.min(50, Number((process.env.MYSQL_POOL_SIZE || '10').trim()) || 10)),
+    ssl: (process.env.MYSQL_SSL || '').trim().toLowerCase() === 'true',
+    sslCa: (process.env.MYSQL_SSL_CA || '').trim(),
+    sslRejectUnauthorized:
+      (process.env.MYSQL_SSL_REJECT_UNAUTHORIZED || 'true').trim().toLowerCase() !== 'false',
+  },
 };

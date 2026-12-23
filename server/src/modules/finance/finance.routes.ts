@@ -8,7 +8,7 @@ import { postBalancedJournal } from './finance.service.ts';
 const router = Router();
 router.use(requireAuth);
 
-router.get('/overview', (req, res) => {
+router.get('/overview', requirePermission('finance:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const accounts = queryAll(
     `SELECT coa.*,

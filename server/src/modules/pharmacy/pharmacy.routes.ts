@@ -398,13 +398,13 @@ router.get('/medicines', requirePermission('pharmacy:read'), (req, res, next) =>
       qty_reserved: number | null;
     }>(
       `SELECT p.id, p.product_code, p.sku, p.barcode, p.name, p.generic_name, p.manufacturer, p.brand, p.issue_uom,
-              p.selling_price, p.storage_condition, p.image_url, pc.domain AS category_domain, pc.name AS category_name,
+              p.selling_price, p.storage_condition, p.image_url, COALESCE(p.item_domain, pc.domain) AS category_domain, pc.name AS category_name,
               COALESCE(sb.qty_on_hand, 0) AS qty_on_hand, COALESCE(sb.qty_reserved, 0) AS qty_reserved
        FROM products p
        JOIN product_categories pc ON pc.id = p.category_id
        LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.warehouse_id = ?
        WHERE p.organization_id = ? AND p.status = 'ACTIVE'
-         AND pc.domain IN ('PHARMACEUTICAL', 'OPTICAL_CONTACT')
+         AND COALESCE(p.item_domain, pc.domain) IN ('PHARMACEUTICAL', 'OPTICAL_CONTACT')
          ${
            q
              ? `AND (UPPER(p.barcode) = UPPER(?) OR UPPER(p.sku) = UPPER(?) OR p.name LIKE ? OR p.generic_name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?

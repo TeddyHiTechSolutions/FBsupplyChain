@@ -22,6 +22,10 @@ import {
   processOpticalReturnAtomic,
 } from '../modules/optical/optical.service.ts';
 import { loadUserAuthContext, assertBranchAccess, assertWarehouseAccess } from '../middleware/auth.ts';
+import jwt from 'jsonwebtoken';
+import { env } from '../config/env.ts';
+import { createApp } from '../app.ts';
+import { buildCanonicalPermissions, hasPermissionMatch, RBAC_ACTIONS, RBAC_MODULES } from '../modules/rbac/permissions.ts';
 import {
   actOnDepartmentAdjustmentAtomic,
   assertClinicalDepartmentAccess,
@@ -1033,6 +1037,206 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
     expect(() => getUnifiedBatchExpiryRegistry(restrictedCtx, { branchId: mainBranchId })).toThrow();
     const northScoped = getUnifiedBatchExpiryRegistry(restrictedCtx, { scope: 'ALL' });
     expect(northScoped.batches.every((b) => b.branch_id === northBranchId)).toBe(true);
+  });
+
+  it('enforces Company Settings validation, rejects SVG logos, and logs sanitized audit events', async () => {
+    const app = createApp();
+    const server = app.listen(0);
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const adminToken = jwt.sign({ sub: adminUserA, orgId: orgA, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+    try {
+      // 1x1 valid PNG base64
+      const validPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+      // Reject SVG logo (XSS vector)
+      const svgRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          name: 'Metro Eye Hospital',
+          currency: 'ETB',
+          costingMethod: 'FEFO_WEIGHTED_AVG',
+          logoDataUrl: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+',
+        }),
+      });
+      expect(svgRes.status).toBe(400);
+
+      // Update with valid company fields + PNG logo
+      const okRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          name: 'Metro Eye Hospital Ltd',
+          currency: 'ETB',
+          costingMethod: 'FEFO_WEIGHTED_AVG',
+          tin: '0099887766',
+          vatNumber: 'VAT-445566',
+          phone: '+251115550000',
+          email: 'billing@metroeye.org',
+          website: 'https://metroeye.org',
+          address: 'Bole Road, Addis Ababa',
+          logoDataUrl: validPng,
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const okData = (await okRes.json()) as { organization: Record<string, unknown> };
+      expect(okData.organization.name).toBe('Metro Eye Hospital Ltd');
+      expect(okData.organization.currency).toBe('ETB');
+      expect(okData.organization.tin).toBe('0099887766');
+      expect(okData.organization.vat_number).toBe('VAT-445566');
+      expect(okData.organization.website).toBe('https://metroeye.org');
+      expect(okData.organization.logo_data_url).toBe(validPng);
+
+      // Verify audit log records change without dumping raw base64 logo
+      const audit = queryOne<{ details_json: string }>(
+        `SELECT details_json FROM audit_logs WHERE organization_id = ? AND action = 'COMPANY_SETTINGS_UPDATED' ORDER BY created_at DESC LIMIT 1`,
+        [orgA],
+      )!;
+      expect(audit.details_json).toContain('logoUpdated');
+      expect(audit.details_json).not.toContain('iVBORw0KGgo');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('supports 17x12 RBAC catalog, role lifecycle protection, multi-role union, and immediate API enforcement', async () => {
+    expect(RBAC_MODULES.length).toBe(17);
+    expect(RBAC_ACTIONS.length).toBe(12);
+    expect(buildCanonicalPermissions().length).toBe(204);
+    expect(hasPermissionMatch(['company_settings:update'], 'org:write')).toBe(true);
+    expect(hasPermissionMatch(['inventory:read'], 'company_settings:update')).toBe(false);
+
+    const app = createApp();
+    const server = app.listen(0);
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const adminTokenA = jwt.sign({ sub: adminUserA, orgId: orgA, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+    // Create Org B admin for tenant isolation check
+    const orgB = newId('org');
+    const adminUserB = newId('usr');
+    execute(
+      `INSERT INTO organizations (id, code, name, currency, costing_method, status, created_at)
+       VALUES (?, 'TENANT-B', 'Second Eye Clinic', 'USD', 'FIFO', 'ACTIVE', ?)`,
+      [orgB, nowIso()],
+    );
+    seedRolesForOrganization(orgB);
+    execute(
+      `INSERT INTO users (id, organization_id, email, full_name, password_hash, role_code, is_super_admin, status, created_at)
+       VALUES (?, ?, 'admin@tenantb.test', 'Tenant B Admin', 'hash', 'SUPER_ADMIN', 1, 'ACTIVE', ?)`,
+      [adminUserB, orgB, nowIso()],
+    );
+    const adminTokenB = jwt.sign({ sub: adminUserB, orgId: orgB, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+    try {
+      // 1. Verify catalog endpoint
+      const catRes = await fetch(`${baseUrl}/api/rbac/catalog`, {
+        headers: { Authorization: `Bearer ${adminTokenA}` },
+      });
+      expect(catRes.status).toBe(200);
+      const catData = (await catRes.json()) as { totalPermissions: number };
+      expect(catData.totalPermissions).toBe(204);
+
+      // 2. Create custom role
+      const createRes = await fetch(`${baseUrl}/api/rbac/roles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          code: 'COMPANY_EDITOR',
+          name: 'Company Settings Editor',
+          description: 'Can edit company settings only',
+          permissions: ['company_settings:read', 'company_settings:update'],
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const createdRole = (await createRes.json()) as { id: string; code: string };
+
+      // 3. Tenant B cannot modify Org A's role
+      const crossTenantRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenB}` },
+        body: JSON.stringify({ name: 'Hijacked', permissions: [] }),
+      });
+      expect(crossTenantRes.status).toBe(404);
+
+      // 4. System-critical role cannot be deleted
+      const superRole = queryOne<{ id: string }>(`SELECT id FROM roles WHERE organization_id = ? AND code = 'SUPER_ADMIN'`, [orgA])!;
+      const delSysRes = await fetch(`${baseUrl}/api/rbac/roles/${superRole.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminTokenA}` },
+      });
+      expect(delSysRes.status).toBe(400);
+
+      // 5. Create low-privilege staff member & verify denied access to company settings update
+      const staffRes = await fetch(`${baseUrl}/api/auth/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          fullName: 'Test Staff Member',
+          email: 'rbac.staff@metroeye.org',
+          password: 'Password123!',
+          roleCode: 'QC_INSPECTOR',
+        }),
+      });
+      expect(staffRes.status).toBe(201);
+      const staffUser = (await staffRes.json()) as { id: string };
+      const staffToken = jwt.sign({ sub: staffUser.id, orgId: orgA, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+      const deniedRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+        body: JSON.stringify({ name: 'Unauthorized Change', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      });
+      expect(deniedRes.status).toBe(403);
+
+      // 6. Multi-role assignment grants union of permissions immediately without re-login
+      const qcRole = queryOne<{ id: string }>(`SELECT id FROM roles WHERE organization_id = ? AND code = 'QC_INSPECTOR'`, [orgA])!;
+      const assignRes = await fetch(`${baseUrl}/api/rbac/users/${staffUser.id}/roles`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({ roleIds: [qcRole.id, createdRole.id] }),
+      });
+      expect(assignRes.status).toBe(200);
+
+      const allowedNowRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+        body: JSON.stringify({ name: 'Authorized Via Multi-Role', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      });
+      expect(allowedNowRes.status).toBe(200);
+
+      // 7. In-use custom role cannot be deleted while assigned to staff
+      const delInUseRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminTokenA}` },
+      });
+      expect(delInUseRes.status).toBe(409);
+
+      // 8. Reassign staff away and delete custom role cleanly
+      await fetch(`${baseUrl}/api/rbac/users/${staffUser.id}/roles`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({ roleIds: [qcRole.id] }),
+      });
+      const delOkRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminTokenA}` },
+      });
+      expect(delOkRes.status).toBe(200);
+
+      // 9. Revoking role immediately denies access again
+      const revokedRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+        body: JSON.stringify({ name: 'Should Fail Now', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      });
+      expect(revokedRes.status).toBe(403);
+    } finally {
+      server.close();
+    }
   });
 });
 

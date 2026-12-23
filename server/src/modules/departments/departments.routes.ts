@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { execute, newId, nextDocNumber, nowIso, queryAll, queryOne, withTransaction } from '../../database/db.ts';
-import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
+import { assertBranchAccess, assertWarehouseAccess, buildDepartmentScopeSql, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
 import { postBalancedJournal } from '../finance/finance.service.ts';
 import { issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory.service.ts';
@@ -266,6 +266,13 @@ router.get('/transfers', requirePermission('departments:read'), (req, res, next)
     const deptId = typeof req.query.departmentId === 'string' && req.query.departmentId ? req.query.departmentId : undefined;
     if (deptId) assertClinicalDepartmentAccess(req.auth!, deptId);
 
+    const deptScopeFrom = buildDepartmentScopeSql(req.auth!, 'dt.from_department_id');
+    const deptScopeTo = buildDepartmentScopeSql(req.auth!, 'dt.to_department_id');
+    if (deptScopeFrom.empty) {
+      res.json({ transfers: [], items: [] });
+      return;
+    }
+
     const transfers = queryAll<{
       id: string;
       from_branch_id: string;
@@ -287,8 +294,9 @@ router.get('/transfers', requirePermission('departments:read'), (req, res, next)
        JOIN branches fb ON fb.id = dt.from_branch_id
        JOIN branches tb ON tb.id = dt.to_branch_id
        WHERE dt.organization_id = ?
+         AND (${deptScopeFrom.clause} OR ${deptScopeTo.clause})
        ORDER BY dt.created_at DESC`,
-      [orgId],
+      [orgId, ...deptScopeFrom.params, ...deptScopeTo.params],
     ).filter((t) => {
       if (!req.auth!.isSuperAdmin && !req.auth!.allowedBranchIds.includes(t.from_branch_id) && !req.auth!.allowedBranchIds.includes(t.to_branch_id)) {
         return false;
@@ -297,14 +305,15 @@ router.get('/transfers', requirePermission('departments:read'), (req, res, next)
       return true;
     });
 
-    const items = queryAll(
+    const allowedTransferIds = new Set(transfers.map((t) => t.id));
+    const items = queryAll<{ transfer_id: string }>(
       `SELECT dti.*, p.sku, p.name AS product_name, p.issue_uom
        FROM department_transfer_items dti
        JOIN products p ON p.id = dti.product_id
        JOIN department_transfers dt ON dt.id = dti.transfer_id
        WHERE dt.organization_id = ?`,
       [orgId],
-    );
+    ).filter((i) => allowedTransferIds.has(i.transfer_id));
 
     res.json({ transfers, items });
   } catch (err) {
@@ -389,6 +398,12 @@ router.get('/adjustments', requirePermission('departments:read'), (req, res, nex
     const deptId = typeof req.query.departmentId === 'string' && req.query.departmentId ? req.query.departmentId : undefined;
     if (deptId) assertClinicalDepartmentAccess(req.auth!, deptId);
 
+    const deptScope = buildDepartmentScopeSql(req.auth!, 'dsa.department_id');
+    if (deptScope.empty) {
+      res.json({ adjustments: [] });
+      return;
+    }
+
     const adjustments = queryAll<{ branch_id: string; department_id: string }>(
       `SELECT dsa.*, d.name AS department_name, b.name AS branch_name, p.sku, p.name AS product_name, p.issue_uom
        FROM department_stock_adjustments dsa
@@ -396,8 +411,9 @@ router.get('/adjustments', requirePermission('departments:read'), (req, res, nex
        JOIN branches b ON b.id = dsa.branch_id
        JOIN products p ON p.id = dsa.product_id
        WHERE dsa.organization_id = ?
+         AND ${deptScope.clause}
        ORDER BY dsa.created_at DESC`,
-      [orgId],
+      [orgId, ...deptScope.params],
     ).filter((a) => {
       if (!req.auth!.isSuperAdmin && !req.auth!.allowedBranchIds.includes(a.branch_id)) return false;
       if (deptId && a.department_id !== deptId) return false;
@@ -467,28 +483,36 @@ router.get('/counts', requirePermission('departments:read'), (req, res, next) =>
     const deptId = typeof req.query.departmentId === 'string' && req.query.departmentId ? req.query.departmentId : undefined;
     if (deptId) assertClinicalDepartmentAccess(req.auth!, deptId);
 
-    const counts = queryAll<{ branch_id: string; department_id: string }>(
+    const deptScope = buildDepartmentScopeSql(req.auth!, 'dsc.department_id');
+    if (deptScope.empty) {
+      res.json({ counts: [], items: [] });
+      return;
+    }
+
+    const counts = queryAll<{ id: string; branch_id: string; department_id: string }>(
       `SELECT dsc.*, d.name AS department_name, b.name AS branch_name
        FROM department_stock_counts dsc
        JOIN departments d ON d.id = dsc.department_id
        JOIN branches b ON b.id = dsc.branch_id
        WHERE dsc.organization_id = ?
+         AND ${deptScope.clause}
        ORDER BY dsc.counted_at DESC`,
-      [orgId],
+      [orgId, ...deptScope.params],
     ).filter((c) => {
       if (!req.auth!.isSuperAdmin && !req.auth!.allowedBranchIds.includes(c.branch_id)) return false;
       if (deptId && c.department_id !== deptId) return false;
       return true;
     });
 
-    const items = queryAll(
+    const allowedCountIds = new Set(counts.map((c) => c.id));
+    const items = queryAll<{ count_id: string }>(
       `SELECT dsci.*, p.sku, p.name AS product_name, p.issue_uom
        FROM department_stock_count_items dsci
        JOIN products p ON p.id = dsci.product_id
        JOIN department_stock_counts dsc ON dsc.id = dsci.count_id
        WHERE dsc.organization_id = ?`,
       [orgId],
-    );
+    ).filter((i) => allowedCountIds.has(i.count_id));
 
     res.json({ counts, items });
   } catch (err) {
@@ -541,8 +565,14 @@ router.get('/ledger', requirePermission('departments:read'), (req, res, next) =>
 
     if (deptId) assertClinicalDepartmentAccess(req.auth!, deptId);
 
-    const conditions = [`dl.organization_id = ?`];
-    const params: Array<string> = [orgId];
+    const deptScope = buildDepartmentScopeSql(req.auth!, 'dl.department_id');
+    if (deptScope.empty) {
+      res.json({ entries: [] });
+      return;
+    }
+
+    const conditions = [`dl.organization_id = ?`, deptScope.clause];
+    const params: Array<string> = [orgId, ...deptScope.params];
 
     if (deptId) {
       conditions.push(`dl.department_id = ?`);
@@ -608,28 +638,42 @@ router.get('/ledger', requirePermission('departments:read'), (req, res, next) =>
 // =========================================================================
 // Existing Departmental Store Requisitions (preserved + scoped to clinical depts)
 // =========================================================================
-router.get('/requisitions', (req, res) => {
+router.get('/requisitions', requirePermission('departments:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
-  const requisitions = queryAll(
+  const deptScope = buildDepartmentScopeSql(req.auth!, 'dr.department_id');
+  if (deptScope.empty) {
+    res.json({ requisitions: [], items: [] });
+    return;
+  }
+
+  const requisitions = queryAll<Record<string, unknown>>(
     `SELECT dr.*, d.name AS department_name, d.dept_type, w.name AS warehouse_name, b.name AS branch_name
      FROM department_requisitions dr
      JOIN departments d ON d.id = dr.department_id
      JOIN warehouses w ON w.id = dr.warehouse_id
      JOIN branches b ON b.id = dr.branch_id
      WHERE dr.organization_id = ?
+       AND ${deptScope.clause}
        AND UPPER(d.dept_type) NOT IN ('OPTICAL', 'OPTICAL_SHOP', 'OPTICAL_WORKSHOP', 'PHARMACY')
      ORDER BY dr.created_at DESC`,
-    [orgId],
-  ).filter((r: Record<string, unknown>) => req.auth!.isSuperAdmin || req.auth!.allowedWarehouseIds.includes(String(r.warehouse_id)));
+    [orgId, ...deptScope.params],
+  ).filter((r) => {
+    if (req.auth!.isSuperAdmin) return true;
+    if (!req.auth!.hasOrgWideDepartmentAccess) {
+      return req.auth!.allowedDepartmentIds.includes(String(r.department_id));
+    }
+    return req.auth!.allowedWarehouseIds.includes(String(r.warehouse_id));
+  });
 
-  const items = queryAll(
+  const allowedReqIds = new Set(requisitions.map((r) => String(r.id)));
+  const items = queryAll<{ requisition_id: string }>(
     `SELECT dri.*, p.name AS product_name, p.sku, p.issue_uom
      FROM department_requisition_items dri
      JOIN products p ON p.id = dri.product_id
      JOIN department_requisitions dr ON dr.id = dri.requisition_id
      WHERE dr.organization_id = ?`,
     [orgId],
-  );
+  ).filter((i) => allowedReqIds.has(i.requisition_id));
 
   res.json({ requisitions, items });
 });

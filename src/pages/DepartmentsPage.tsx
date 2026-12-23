@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FilePlus2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { DocumentViewer, type PrintableDocumentData } from '../components/DocumentViewer';
@@ -9,6 +10,7 @@ import { DeptTransfersTab } from '../components/departments/DeptTransfersTab';
 import { DeptAdjustmentsCountTab } from '../components/departments/DeptAdjustmentsCountTab';
 import { DeptLedgerTab } from '../components/departments/DeptLedgerTab';
 import { DeptBatchExpiryRegistryTab } from '../components/departments/DeptBatchExpiryRegistryTab';
+import { StockItemRequestsTab } from '../components/inventory/StockItemRequestsTab';
 import type {
   DeptDashboardData,
   DeptExpiryWatch,
@@ -16,7 +18,7 @@ import type {
   DeptStockItem,
 } from '../components/departments/types';
 
-type DeptTab = 'DASHBOARD' | 'STOCK' | 'BATCH_TRACKING' | 'TRANSFERS' | 'ADJUSTMENTS' | 'LEDGER';
+type DeptTab = 'DASHBOARD' | 'ITEM_REQUESTS' | 'STOCK' | 'BATCH_TRACKING' | 'TRANSFERS' | 'ADJUSTMENTS' | 'LEDGER';
 
 interface CatalogProduct {
   id: string;
@@ -26,8 +28,9 @@ interface CatalogProduct {
 }
 
 export function DepartmentsPage() {
-  const { selectedBranchId } = useAuth();
+  const { user, orgSummary, selectedBranchId, can } = useAuth();
   const qc = useQueryClient();
+  const canRequestItems = can('departments:write', 'inventory:write', 'warehouses:write');
 
   const [activeTab, setActiveTab] = useState<DeptTab>('DASHBOARD');
   const [selectedDeptId, setSelectedDeptId] = useState('');
@@ -36,6 +39,7 @@ export function DepartmentsPage() {
   const [printDoc, setPrintDoc] = useState<PrintableDocumentData | null>(null);
   const [replenishingKey, setReplenishingKey] = useState<string | null>(null);
   const [disposingBatchKey, setDisposingBatchKey] = useState<string | null>(null);
+  const [itemRequestNonce, setItemRequestNonce] = useState(0);
 
   const notify = (text: string, isError = false) => {
     setNotice({ text, isError });
@@ -54,6 +58,23 @@ export function DepartmentsPage() {
   const clinicalDepartments = useMemo(() => dashboardQ.data?.departments || [], [dashboardQ.data]);
   const warehouses = useMemo(() => dashboardQ.data?.warehouses || [], [dashboardQ.data]);
 
+  // Include ALL accessible departments from orgSummary (including Optical Shop, Pharmacy, Finance & Admin, Card Room, Security, Housekeeping)
+  // so every Department Head can submit and track Store Item Requests for their own department.
+  const allAccessibleDepartments = useMemo(() => {
+    const fromOrg = (orgSummary?.departments || [])
+      .filter((d) => !selectedBranchId || d.branch_id === selectedBranchId)
+      .map((d) => ({
+        id: d.id,
+        branch_id: d.branch_id,
+        branch_name: d.branch_name || '',
+        code: d.code,
+        name: d.name,
+        dept_type: d.dept_type,
+      }));
+    if (fromOrg.length > 0) return fromOrg;
+    return clinicalDepartments;
+  }, [orgSummary?.departments, selectedBranchId, clinicalDepartments]);
+
   const effectiveDept = useMemo(() => {
     if (selectedDeptId) {
       const found = clinicalDepartments.find((d) => d.id === selectedDeptId);
@@ -61,6 +82,14 @@ export function DepartmentsPage() {
     }
     return clinicalDepartments[0];
   }, [clinicalDepartments, selectedDeptId]);
+
+  const effectiveRequestDept = useMemo(() => {
+    if (selectedDeptId) {
+      const found = allAccessibleDepartments.find((d) => d.id === selectedDeptId);
+      if (found) return found;
+    }
+    return allAccessibleDepartments[0];
+  }, [allAccessibleDepartments, selectedDeptId]);
 
   const stockQ = useQuery({
     queryKey: ['dept-stock', effectiveDept?.id || '', stockSearch],
@@ -139,6 +168,7 @@ export function DepartmentsPage() {
       label: 'Dashboard & Alerts',
       badge: (dashboardQ.data?.kpis.lowStockCount || 0) + (dashboardQ.data?.kpis.expiredBatchQty ? 1 : 0) || undefined,
     },
+    { id: 'ITEM_REQUESTS', label: 'Item Requests' },
     { id: 'STOCK', label: 'Stock, Batches & Min/Max' },
     {
       id: 'BATCH_TRACKING',
@@ -163,38 +193,62 @@ export function DepartmentsPage() {
   return (
     <div className="space-y-5">
       {/* Page Header & Department Scope Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="print:hidden flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Clinical Department Inventory Management</h1>
+          <h1 className="text-xl font-bold text-slate-900">Department Portal &amp; Inventory Management</h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            Sub-store stock control for Cataract OT, Retina, Glaucoma, OPD, CSSD &amp; Surgical Suites (Optical &amp; Pharmacy excluded)
+            {user && !user.isSuperAdmin && user.hasOrgWideDepartmentAccess === false
+              ? 'Isolated department workspace — access is strictly confined to your assigned department records'
+              : 'Sub-store stock control and store item requests for Cataract OT, Retina, Glaucoma, OPD, CSSD & Surgical Suites'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <label htmlFor="dept-scope-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
-            Department Scope:
-          </label>
-          <select
-            id="dept-scope-select"
-            value={selectedDeptId}
-            onChange={(e) => setSelectedDeptId(e.target.value)}
-            className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-900 min-w-[240px]"
-          >
-            <option value="">All Clinical Departments ({clinicalDepartments.length})</option>
-            {clinicalDepartments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.code} · {d.name} ({d.branch_name})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {allAccessibleDepartments.length === 1 && !user?.hasOrgWideDepartmentAccess ? (
+            <div className="px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-300 rounded-md text-slate-800">
+              {allAccessibleDepartments[0].code} · {allAccessibleDepartments[0].name}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <label htmlFor="dept-scope-select" className="text-xs font-medium text-slate-600 whitespace-nowrap">
+                Department Scope:
+              </label>
+              <select
+                id="dept-scope-select"
+                value={selectedDeptId}
+                onChange={(e) => setSelectedDeptId(e.target.value)}
+                className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-900 min-w-[220px]"
+              >
+                <option value="">All Accessible Departments ({allAccessibleDepartments.length})</option>
+                {allAccessibleDepartments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.code} · {d.name} ({d.branch_name})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {canRequestItems && allAccessibleDepartments.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ITEM_REQUESTS');
+                setItemRequestNonce((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              Item Request
+            </button>
+          )}
         </div>
       </div>
 
       {/* Feedback Banner */}
       {notice && (
         <div
-          className={`px-4 py-2.5 rounded-md border text-xs flex items-center justify-between gap-3 ${
+          className={`print:hidden px-4 py-2.5 rounded-md border text-xs flex items-center justify-between gap-3 ${
             notice.isError
               ? 'bg-red-50 border-red-200 text-red-900'
               : 'bg-blue-50 border-blue-200 text-blue-900'
@@ -212,7 +266,7 @@ export function DepartmentsPage() {
       )}
 
       {/* Navigation Tabs */}
-      <div className="border-b border-slate-200 flex overflow-x-auto gap-1">
+      <div className="print:hidden border-b border-slate-200 flex overflow-x-auto gap-1">
         {tabs.map((t) => {
           const active = activeTab === t.id;
           return (
@@ -255,6 +309,21 @@ export function DepartmentsPage() {
           onOpenStockTab={() => setActiveTab('STOCK')}
           onOpenTransfersTab={() => setActiveTab('TRANSFERS')}
           onOpenAdjustmentsTab={() => setActiveTab('ADJUSTMENTS')}
+        />
+      )}
+
+      {activeTab === 'ITEM_REQUESTS' && (
+        <StockItemRequestsTab
+          scopedDepartment={
+            selectedDeptId
+              ? effectiveRequestDept
+              : allAccessibleDepartments.length === 1
+                ? allAccessibleDepartments[0]
+                : effectiveRequestDept && user && !user.isSuperAdmin && user.hasOrgWideDepartmentAccess === false
+                  ? effectiveRequestDept
+                  : undefined
+          }
+          autoOpenFormNonce={itemRequestNonce}
         />
       )}
 

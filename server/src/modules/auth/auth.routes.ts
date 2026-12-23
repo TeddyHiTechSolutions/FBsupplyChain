@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.ts';
 import { execute, newId, nowIso, queryAll, queryOne, withTransaction } from '../../database/db.ts';
 import { seedOphthalmologyHospitalData, seedRolesForOrganization } from '../../database/seedOphthalmology.ts';
+import { ensureStandardDepartmentsAndHeads } from '../../database/departmentHeadsSeed.ts';
 import { recordAudit } from '../../middleware/audit.ts';
 import { loadUserAuthContext, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
@@ -110,6 +111,7 @@ router.post('/bootstrap', async (req, res, next) => {
           [newId('wh'), orgId, bId],
         );
       }
+      ensureStandardDepartmentsAndHeads(orgId);
 
       recordAudit({
         organizationId: orgId,
@@ -279,34 +281,63 @@ const createUserSchema = z.object({
   email: z.string().email(),
   fullName: z.string().min(2).max(160),
   password: z.string().min(8).max(100),
-  roleCode: z.string().min(2),
+  roleCode: z.string().min(2).optional(),
+  roleIds: z.array(z.string().min(2)).optional(),
   branchIds: z.array(z.string()).default([]),
   warehouseIds: z.array(z.string()).default([]),
+  departmentIds: z.array(z.string()).default([]),
 });
 
-router.post('/users', requireAuth, requirePermission('users:write'), async (req, res, next) => {
+router.post('/users', requireAuth, requirePermission('users:create', 'users:manage', 'users:write'), async (req, res, next) => {
   try {
-    if (!req.auth!.isSuperAdmin) {
-      throw new AppError(403, 'Only administrators can provision new user accounts', 'FORBIDDEN');
-    }
     const body = createUserSchema.parse(req.body);
     const orgId = req.auth!.organizationId;
 
-    const roleExists = queryOne<{ id: string }>(
-      `SELECT id FROM roles WHERE organization_id = ? AND code = ?`,
-      [orgId, body.roleCode],
-    );
-    if (!roleExists) throw new AppError(400, 'Invalid role code', 'INVALID_ROLE');
+    let assignedRoles: Array<{ id: string; code: string; name: string }> = [];
+    if (body.roleIds && body.roleIds.length > 0) {
+      const uniqueIds = Array.from(new Set(body.roleIds));
+      const placeholders = uniqueIds.map(() => '?').join(', ');
+      assignedRoles = queryAll<{ id: string; code: string; name: string }>(
+        `SELECT id, code, name FROM roles WHERE organization_id = ? AND id IN (${placeholders})`,
+        [orgId, ...uniqueIds],
+      );
+      if (assignedRoles.length !== uniqueIds.length) {
+        throw new AppError(400, 'One or more selected roles are invalid for this organization', 'INVALID_ROLE');
+      }
+    } else if (body.roleCode) {
+      const roleRow = queryOne<{ id: string; code: string; name: string }>(
+        `SELECT id, code, name FROM roles WHERE organization_id = ? AND code = ?`,
+        [orgId, body.roleCode],
+      );
+      if (!roleRow) throw new AppError(400, 'Invalid role code', 'INVALID_ROLE');
+      assignedRoles = [roleRow];
+    } else {
+      throw new AppError(400, 'At least one role must be assigned to the staff member', 'INVALID_ROLE');
+    }
 
+    const assignsSuperAdmin = assignedRoles.some((r) => r.code === 'SUPER_ADMIN');
+    if (assignsSuperAdmin && !req.auth!.isSuperAdmin) {
+      throw new AppError(403, 'Only a Super Administrator can assign the Super Administrator role', 'FORBIDDEN');
+    }
+
+    const primaryRoleCode = assignedRoles[0].code;
     const passwordHash = await bcrypt.hash(body.password, 12);
     const userId = newId('usr');
+    const now = nowIso();
 
     withTransaction(() => {
       execute(
         `INSERT INTO users (id, organization_id, email, full_name, password_hash, role_code, is_super_admin, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
-        [userId, orgId, body.email.toLowerCase(), body.fullName, passwordHash, body.roleCode, body.roleCode === 'SUPER_ADMIN' ? 1 : 0, nowIso()],
+        [userId, orgId, body.email.toLowerCase(), body.fullName, passwordHash, primaryRoleCode, assignsSuperAdmin ? 1 : 0, now],
       );
+
+      for (const role of assignedRoles) {
+        execute(
+          `INSERT OR IGNORE INTO user_roles (user_id, role_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?)`,
+          [userId, role.id, req.auth!.userId, now],
+        );
+      }
 
       for (const bId of body.branchIds) {
         const b = queryOne<{ id: string }>(`SELECT id FROM branches WHERE id = ? AND organization_id = ?`, [bId, orgId]);
@@ -320,18 +351,36 @@ router.post('/users', requireAuth, requirePermission('users:write'), async (req,
         execute(`INSERT OR IGNORE INTO user_warehouse_access (user_id, warehouse_id, can_issue, can_receive) VALUES (?, ?, 1, 1)`, [userId, wId]);
       }
 
+      for (const dId of Array.from(new Set(body.departmentIds))) {
+        const d = queryOne<{ id: string }>(`SELECT id FROM departments WHERE id = ? AND organization_id = ?`, [dId, orgId]);
+        if (!d) throw new AppError(403, 'Invalid department assignment', 'FORBIDDEN');
+        execute(
+          `INSERT OR IGNORE INTO user_department_access (user_id, department_id, can_request, can_manage, assigned_by, assigned_at) VALUES (?, ?, 1, 0, ?, ?)`,
+          [userId, dId, req.auth!.userId, now],
+        );
+      }
+
       recordAudit({
         organizationId: orgId,
         userId: req.auth!.userId,
         action: 'USER_CREATED',
         entityType: 'USER',
         entityId: userId,
-        details: { roleCode: body.roleCode, email: body.email.toLowerCase() },
+        details: {
+          roleCodes: assignedRoles.map((r) => r.code),
+          email: body.email.toLowerCase(),
+        },
         ipAddress: req.ip,
       });
     });
 
-    res.status(201).json({ id: userId, email: body.email.toLowerCase(), fullName: body.fullName, roleCode: body.roleCode });
+    res.status(201).json({
+      id: userId,
+      email: body.email.toLowerCase(),
+      fullName: body.fullName,
+      roleCode: primaryRoleCode,
+      roleCodes: assignedRoles.map((r) => r.code),
+    });
   } catch (err) {
     next(err);
   }

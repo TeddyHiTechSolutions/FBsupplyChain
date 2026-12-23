@@ -74,6 +74,22 @@ export function assertClinicalDepartmentAccess(auth: AuthContext, departmentId: 
     throw new AppError(400, 'Optical Shop and Pharmacy use dedicated modules rather than Clinical Department Inventory', 'INVALID_DEPT_SCOPE');
   }
   assertBranchAccess(auth, dept.branch_id);
+  if (!auth.hasOrgWideDepartmentAccess && !auth.allowedDepartmentIds.includes(dept.id)) {
+    recordAudit({
+      organizationId: auth.organizationId,
+      branchId: dept.branch_id,
+      userId: auth.userId,
+      action: 'DEPARTMENT_ISOLATION_BLOCK',
+      entityType: 'DEPARTMENT',
+      entityId: dept.id,
+      details: { departmentName: dept.name },
+    });
+    throw new AppError(
+      403,
+      'Department access denied — you can only access records belonging to your assigned department',
+      'DEPARTMENT_FORBIDDEN',
+    );
+  }
   return dept;
 }
 
@@ -429,6 +445,7 @@ export function getDepartmentDashboardData(auth: AuthContext, filters: { departm
     [orgId],
   ).filter((d) => {
     if (!auth.isSuperAdmin && !auth.allowedBranchIds.includes(d.branch_id)) return false;
+    if (!auth.hasOrgWideDepartmentAccess && !auth.allowedDepartmentIds.includes(d.id)) return false;
     if (filters.branchId && d.branch_id !== filters.branchId) return false;
     return true;
   });
@@ -946,6 +963,7 @@ export function getUnifiedBatchExpiryRegistry(
       source_warehouse_name: string | null;
     }>(deptSql, [orgId]).filter((r) => {
       if (!auth.isSuperAdmin && !auth.allowedBranchIds.includes(r.branch_id)) return false;
+      if (!auth.hasOrgWideDepartmentAccess && !auth.allowedDepartmentIds.includes(r.department_id)) return false;
       if (filters.branchId && r.branch_id !== filters.branchId) return false;
       if (filters.departmentId && r.department_id !== filters.departmentId) return false;
       if (filters.storeType && filters.storeType !== 'ALL' && r.dept_type.toUpperCase() !== filters.storeType.toUpperCase()) {

@@ -17,6 +17,7 @@ import workshopRoutes from './modules/workshop/workshop.routes.ts';
 import financeRoutes from './modules/finance/finance.routes.ts';
 import approvalRoutes from './modules/approvals/approvals.routes.ts';
 import reportRoutes from './modules/reports/reports.routes.ts';
+import rbacRoutes from './modules/rbac/rbac.routes.ts';
 import { errorHandler } from './middleware/errorHandler.ts';
 
 export function createApp() {
@@ -40,7 +41,7 @@ export function createApp() {
     }),
   );
 
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
   app.use(cookieParser());
 
   // Basic CSRF / Origin guard for cookie-bearing auth mutations
@@ -79,6 +80,7 @@ export function createApp() {
   app.use('/api/finance', financeRoutes);
   app.use('/api/approvals', approvalRoutes);
   app.use('/api/reports', reportRoutes);
+  app.use('/api/rbac', rbacRoutes);
 
   app.use(errorHandler);
   return app;

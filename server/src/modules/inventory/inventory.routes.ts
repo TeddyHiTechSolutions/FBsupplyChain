@@ -6,11 +6,13 @@ import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermissi
 import { AppError } from '../../middleware/errorHandler.ts';
 import { postBalancedJournal } from '../finance/finance.service.ts';
 import { issueStockFEFOAtomic, receiveStockAtomic, reverseStockTransactionAtomic } from './inventory.service.ts';
+import stockRequestsRouter from './stockRequests.routes.ts';
 
 const router = Router();
 router.use(requireAuth);
+router.use('/stock-requests', stockRequestsRouter);
 
-router.get('/balances', (req, res, next) => {
+router.get('/balances', requirePermission('inventory:read', 'warehouses:read', 'pharmacy:read', 'optical:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const branchId = String(req.query.branchId || '').trim();
@@ -52,7 +54,7 @@ router.get('/balances', (req, res, next) => {
   }
 });
 
-router.get('/batches', (req, res, next) => {
+router.get('/batches', requirePermission('inventory:read', 'warehouses:read', 'pharmacy:read', 'optical:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const warehouseId = String(req.query.warehouseId || '').trim();
@@ -155,7 +157,7 @@ router.get('/batches', (req, res, next) => {
   }
 });
 
-router.get('/transactions', (req, res, next) => {
+router.get('/transactions', requirePermission('inventory:read', 'warehouses:read', 'pharmacy:read', 'optical:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const warehouseId = String(req.query.warehouseId || '').trim();
@@ -189,7 +191,7 @@ router.get('/transactions', (req, res, next) => {
   }
 });
 
-router.get('/stock-card/:productId', (req, res, next) => {
+router.get('/stock-card/:productId', requirePermission('inventory:read', 'warehouses:read', 'pharmacy:read', 'optical:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const productId = String(req.params.productId);

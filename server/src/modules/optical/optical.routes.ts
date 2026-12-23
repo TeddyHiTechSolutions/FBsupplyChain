@@ -6,6 +6,7 @@ import { recordAudit } from '../../middleware/audit.ts';
 import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
 import { receiveStockAtomic } from '../inventory/inventory.service.ts';
+import { ensureUniqueSku, resolveAndValidateProductCode } from '../products/categoryCode.service.ts';
 import {
   applySplitPaymentsToLedger,
   canViewOpticalCosts,
@@ -32,7 +33,7 @@ function ensureSeeded(orgId: string): void {
   seedOpticalSuiteData(orgId);
 }
 
-router.get('/overview', (req, res) => {
+router.get('/overview', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   ensureSeeded(orgId);
 
@@ -107,7 +108,7 @@ router.get('/overview', (req, res) => {
   });
 });
 
-router.get('/dashboard', (req, res) => {
+router.get('/dashboard', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   ensureSeeded(orgId);
 
@@ -198,13 +199,13 @@ router.get('/dashboard', (req, res) => {
     avg_unit_cost: number;
     selling_price: number;
   }>(
-    `SELECT sb.warehouse_id, sb.branch_id, p.id AS product_id, p.name, p.sku, c.domain,
+    `SELECT sb.warehouse_id, sb.branch_id, p.id AS product_id, p.name, p.sku, COALESCE(p.item_domain, c.domain) AS domain,
             sb.qty_on_hand, p.reorder_level, sb.avg_unit_cost, p.selling_price
      FROM stock_balances sb
      JOIN products p ON p.id = sb.product_id
      JOIN product_categories c ON c.id = p.category_id
      WHERE sb.organization_id = ?
-       AND c.domain IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')`,
+       AND COALESCE(p.item_domain, c.domain) IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')`,
     [orgId],
   ).filter((b) => {
     if (!req.auth!.isSuperAdmin && !req.auth!.allowedWarehouseIds.includes(b.warehouse_id)) return false;
@@ -308,7 +309,7 @@ router.get('/dashboard', (req, res) => {
   });
 });
 
-router.get('/catalog', (req, res) => {
+router.get('/catalog', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   ensureSeeded(orgId);
 
@@ -323,7 +324,7 @@ router.get('/catalog', (req, res) => {
     SELECT p.id, p.category_id, p.product_code, p.sku, p.barcode, p.name, p.generic_name, p.manufacturer, p.brand,
            p.purchase_uom, p.issue_uom, p.reorder_level, p.max_stock, p.serial_tracked, p.standard_cost,
            p.wholesale_price, p.selling_price, p.image_url, p.optical_attributes_json, p.status,
-           c.name AS category_name, c.domain AS category_domain,
+           c.name AS category_name, COALESCE(p.item_domain, c.domain) AS category_domain,
            fs.frame_type, fs.frame_shape, fs.material AS frame_material, fs.color AS frame_color,
            fs.gender_category, fs.tier AS frame_tier, fs.frame_size, fs.lens_width_mm, fs.bridge_width_mm,
            fs.temple_length_mm, fs.warranty_months AS frame_warranty_months, fs.serial_tracked AS frame_serial_tracked,
@@ -334,12 +335,12 @@ router.get('/catalog', (req, res) => {
     LEFT JOIN optical_frame_specs fs ON fs.product_id = p.id
     LEFT JOIN optical_lens_specs ls ON ls.product_id = p.id
     WHERE p.organization_id = ?
-      AND c.domain IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')
+      AND COALESCE(p.item_domain, c.domain) IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')
   `;
   const params: (string | number)[] = [orgId];
 
   if (domain && domain !== 'ALL') {
-    sql += ` AND c.domain = ?`;
+    sql += ` AND COALESCE(p.item_domain, c.domain) = ?`;
     params.push(domain);
   }
   if (search) {
@@ -347,7 +348,7 @@ router.get('/catalog', (req, res) => {
     const q = `%${search}%`;
     params.push(q, q, q, q, q);
   }
-  sql += ` ORDER BY c.domain, p.name`;
+  sql += ` ORDER BY COALESCE(p.item_domain, c.domain), p.name`;
 
   const rawProducts = queryAll<Record<string, unknown>>(sql, params);
   const stockRows = queryAll<{ product_id: string; warehouse_id: string; branch_id: string; warehouse_name: string; branch_name: string; qty_on_hand: number; qty_reserved: number }>(
@@ -420,8 +421,8 @@ router.get('/catalog', (req, res) => {
 });
 
 const frameCatalogSchema = z.object({
-  productCode: z.string().min(2).max(40),
-  sku: z.string().min(2).max(50),
+  productCode: z.string().trim().max(40).optional().nullable(),
+  sku: z.string().trim().max(50).optional().nullable(),
   barcode: z.string().optional(),
   name: z.string().min(2).max(180),
   brand: z.string().min(1),
@@ -456,6 +457,10 @@ router.post('/frames', requirePermission('products:write', 'optical:price_write'
     if (!cat) throw new AppError(400, 'Optical Frame category missing', 'CATEGORY_MISSING');
 
     const result = withTransaction(() => {
+      const { productCode } = resolveAndValidateProductCode(orgId, cat.id, body.productCode);
+      const finalSku = (body.sku && body.sku.trim().length >= 2 ? body.sku.trim() : `OPT-FRM-${productCode}`).toUpperCase();
+      ensureUniqueSku(orgId, finalSku);
+
       const prodId = newId('prd');
       const now = nowIso();
       const sizeStr = `${body.lensWidthMm}-${body.bridgeWidthMm}-${body.templeLengthMm}`;
@@ -466,8 +471,8 @@ router.post('/frames', requirePermission('products:write', 'optical:price_write'
           prodId,
           orgId,
           cat.id,
-          body.productCode.toUpperCase(),
-          body.sku.toUpperCase(),
+          productCode,
+          finalSku,
           body.barcode || null,
           body.name,
           body.brand,
@@ -515,12 +520,12 @@ router.post('/frames', requirePermission('products:write', 'optical:price_write'
           warehouseId: body.warehouseId,
           txType: 'OPENING_BALANCE',
           postedBy: req.auth!.userId,
-          notes: `New optical frame ${body.sku}`,
+          notes: `New optical frame ${finalSku}`,
           items: [{ productId: prodId, batchNumber: 'NON-BATCH', qty: body.openingStock, unitCost: body.standardCost }],
         });
       }
 
-      return { id: prodId, sku: body.sku.toUpperCase() };
+      return { id: prodId, productCode, sku: finalSku };
     });
 
     res.status(201).json(result);
@@ -530,8 +535,8 @@ router.post('/frames', requirePermission('products:write', 'optical:price_write'
 });
 
 const lensCatalogSchema = z.object({
-  productCode: z.string().min(2).max(40),
-  sku: z.string().min(2).max(50),
+  productCode: z.string().trim().max(40).optional().nullable(),
+  sku: z.string().trim().max(50).optional().nullable(),
   barcode: z.string().optional(),
   name: z.string().min(2).max(180),
   manufacturer: z.string().default('Zeiss'),
@@ -565,6 +570,10 @@ router.post('/lenses', requirePermission('products:write', 'optical:price_write'
     if (!cat) throw new AppError(400, 'Optical Lens category missing', 'CATEGORY_MISSING');
 
     const result = withTransaction(() => {
+      const { productCode } = resolveAndValidateProductCode(orgId, cat.id, body.productCode);
+      const finalSku = (body.sku && body.sku.trim().length >= 2 ? body.sku.trim() : `OPT-LNS-${productCode}`).toUpperCase();
+      ensureUniqueSku(orgId, finalSku);
+
       const prodId = newId('prd');
       const now = nowIso();
       execute(
@@ -574,8 +583,8 @@ router.post('/lenses', requirePermission('products:write', 'optical:price_write'
           prodId,
           orgId,
           cat.id,
-          body.productCode.toUpperCase(),
-          body.sku.toUpperCase(),
+          productCode,
+          finalSku,
           body.barcode || null,
           body.name,
           body.manufacturer,
@@ -620,12 +629,12 @@ router.post('/lenses', requirePermission('products:write', 'optical:price_write'
           warehouseId: body.warehouseId,
           txType: 'OPENING_BALANCE',
           postedBy: req.auth!.userId,
-          notes: `New optical lens ${body.sku}`,
+          notes: `New optical lens ${finalSku}`,
           items: [{ productId: prodId, batchNumber: 'NON-BATCH', qty: body.openingStock, unitCost: body.standardCost }],
         });
       }
 
-      return { id: prodId, sku: body.sku.toUpperCase() };
+      return { id: prodId, productCode, sku: finalSku };
     });
 
     res.status(201).json(result);
@@ -690,7 +699,7 @@ router.post('/price-rules', requirePermission('optical:price_write', 'products:w
   }
 });
 
-router.get('/customers/:id/profile', (req, res, next) => {
+router.get('/customers/:id/profile', requirePermission('optical:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const customer = queryOne<Record<string, unknown>>(
@@ -1056,7 +1065,7 @@ router.post('/prescriptions/:id/revise', requirePermission('optical:rx_write', '
   }
 });
 
-router.get('/registers', (req, res) => {
+router.get('/registers', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   ensureSeeded(orgId);
   const registers = queryAll<Record<string, unknown>>(
@@ -1143,7 +1152,7 @@ router.post('/registers/:id/close', requirePermission('optical:pos', 'optical:wr
   }
 });
 
-router.get('/holds', (req, res) => {
+router.get('/holds', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const holds = queryAll<Record<string, unknown>>(
     `SELECT * FROM optical_pos_holds WHERE organization_id = ? AND status = 'HELD' ORDER BY created_at DESC`,
@@ -1390,7 +1399,7 @@ router.post('/orders/:id/payment', requirePermission('optical:write', 'optical:p
   }
 });
 
-router.get('/warranties', (req, res) => {
+router.get('/warranties', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const warranties = queryAll(
     `SELECT w.*, c.full_name AS customer_name, c.phone AS customer_phone, o.order_number, p.name AS product_name, b.name AS branch_name
@@ -1448,7 +1457,7 @@ router.post('/warranties/:id/claims', requirePermission('optical:write', 'optica
   }
 });
 
-router.get('/returns', (req, res) => {
+router.get('/returns', requirePermission('optical:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const returns = queryAll<Record<string, unknown>>(
     `SELECT r.*, o.order_number, c.full_name AS customer_name, p.name AS product_name, b.name AS branch_name
@@ -1490,7 +1499,7 @@ router.post('/returns', requirePermission('optical:write', 'optical:refund_appro
   }
 });
 
-router.get('/reports', (req, res) => {
+router.get('/reports', requirePermission('optical:read', 'reports:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   ensureSeeded(orgId);
   const showCosts = canViewOpticalCosts(req.auth!);
@@ -1540,7 +1549,7 @@ router.get('/reports', (req, res) => {
   );
 
   const inventorySummary = queryAll<Record<string, unknown>>(
-    `SELECT p.sku, p.name, c.domain, b.name AS branch_name, w.name AS warehouse_name,
+    `SELECT p.sku, p.name, COALESCE(p.item_domain, c.domain) AS domain, b.name AS branch_name, w.name AS warehouse_name,
             sb.qty_on_hand, sb.qty_reserved, p.reorder_level, p.selling_price, sb.avg_unit_cost
      FROM stock_balances sb
      JOIN products p ON p.id = sb.product_id
@@ -1548,9 +1557,9 @@ router.get('/reports', (req, res) => {
      JOIN branches b ON b.id = sb.branch_id
      JOIN warehouses w ON w.id = sb.warehouse_id
      WHERE sb.organization_id = ?
-       AND c.domain IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')
+       AND COALESCE(p.item_domain, c.domain) IN ('OPTICAL_FRAME', 'OPTICAL_LENS', 'OPTICAL_SUNGLASSES', 'OPTICAL_CONTACT', 'OPTICAL_READERS', 'OPTICAL_ACCESSORIES', 'WORKSHOP_RAW')
        ${branchId ? 'AND sb.branch_id = ?' : ''}
-     ORDER BY c.domain, p.name`,
+     ORDER BY COALESCE(p.item_domain, c.domain), p.name`,
     branchId ? [orgId, branchId] : [orgId],
   ).map((row) => {
     const out = { ...row };
@@ -1600,7 +1609,7 @@ router.get('/reports', (req, res) => {
   });
 });
 
-router.get('/shifts/reconciliation', (req, res, next) => {
+router.get('/shifts/reconciliation', requirePermission('optical:read', 'reports:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     ensureSeeded(orgId);

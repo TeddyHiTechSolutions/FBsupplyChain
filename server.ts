@@ -5,10 +5,13 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { env } from './server/src/config/env.ts';
 import { initDatabase } from './server/src/database/db.ts';
+import { ensureStandardDepartmentsForAllOrgs } from './server/src/database/departmentHeadsSeed.ts';
+import { closeMysqlPool, isMysqlConfigured, testMysqlConnection } from './server/src/database/mysql.ts';
 import { createApp } from './server/src/app.ts';
 
 async function startServer() {
   initDatabase();
+  ensureStandardDepartmentsForAllOrgs();
   const app = createApp();
   const httpServer = http.createServer(app);
 
@@ -33,8 +36,25 @@ async function startServer() {
     }
   }
 
+  const shutdown = () => {
+    void closeMysqlPool().finally(() => {
+      httpServer.close(() => process.exit(0));
+    });
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
   httpServer.listen(env.port, '0.0.0.0', () => {
-    console.log(`OptiCare ERP listening on http://0.0.0.0:${env.port}`);
+    console.log(`OptiCare ERP listening on http://0.0.0.0:${env.port} (SQLite WAL: ${env.sqliteDbPath})`);
+    if (isMysqlConfigured()) {
+      void testMysqlConnection().then((status) => {
+        if (status.connected) {
+          console.log(
+            `MySQL pool connected: ${status.host}:${status.port}/${status.database} (${status.serverVersion || 'MySQL'}, ${status.tableCount ?? 0} tables, ${status.latencyMs}ms)`,
+          );
+        }
+      });
+    }
   });
 }
 

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { DataTable } from '../components/DataTable';
+import { StockItemRequestsTab } from '../components/inventory/StockItemRequestsTab';
 
 interface BalanceRow {
   id: string;
@@ -60,7 +61,7 @@ interface TxRow {
 export function InventoryPage() {
   const { selectedBranchId, selectedWarehouseId, orgSummary } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'balances' | 'batches' | 'ledger' | 'adjust'>('balances');
+  const [tab, setTab] = useState<'balances' | 'batches' | 'ledger' | 'adjust' | 'requests'>('balances');
   const [msg, setMsg] = useState('');
   const [batchExpiryFilter, setBatchExpiryFilter] = useState('ALL');
 
@@ -164,11 +165,11 @@ export function InventoryPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Inventory Control & Immutable Stock Ledger</h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            Real-time warehouse stock balances, FEFO batch & expiry enforcement, adjustments, and reversal audit trail
+            Real-time warehouse stock balances, FEFO batch & expiry enforcement, stock item requests, adjustments, and reversal audit trail
           </p>
         </div>
 
@@ -177,6 +178,7 @@ export function InventoryPage() {
             [
               ['balances', 'Stock Balances'],
               ['batches', 'FEFO Batches'],
+              ['requests', 'Stock Requests'],
               ['ledger', 'Movement Ledger'],
               ['adjust', 'Adjust / Dispose'],
             ] as const
@@ -600,6 +602,8 @@ export function InventoryPage() {
           </button>
         </form>
       )}
+
+      {tab === 'requests' && <StockItemRequestsTab />}
     </div>
   );
 }

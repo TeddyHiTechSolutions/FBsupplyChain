@@ -1,4 +1,6 @@
 import { execute, newId, nowIso, nextDocNumber, queryAll, queryOne } from './db.ts';
+import { buildCanonicalPermissions, expandLegacyToGranular, ROLE_DESCRIPTIONS, SYSTEM_ROLE_CODES } from '../modules/rbac/permissions.ts';
+import { backfillDefaultCategoryRanges, ensureStandardDemoCategoriesAndCodes } from '../modules/products/categoryCode.service.ts';
 
 export const DEFAULT_ROLES = [
   {
@@ -198,20 +200,82 @@ export const DEFAULT_ROLES = [
       'approvals:act',
     ],
   },
+  {
+    code: 'DEPARTMENT_HEAD',
+    name: 'Department Head',
+    permissions: [
+      'departments:read',
+      'departments:write',
+    ],
+  },
 ];
 
+
+export function seedPermissionsCatalog(): void {
+  const canonical = buildCanonicalPermissions();
+  for (const p of canonical) {
+    execute(
+      `INSERT OR IGNORE INTO permissions (id, code, module_code, module_name, action_code, action_label, description, is_legacy)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+      [newId('perm'), p.code, p.moduleCode, p.moduleName, p.actionCode, p.actionLabel, p.description],
+    );
+  }
+}
+
 export function seedRolesForOrganization(organizationId: string): void {
+  seedPermissionsCatalog();
+  const now = nowIso();
   for (const r of DEFAULT_ROLES) {
+    const desc = ROLE_DESCRIPTIONS[r.code] || r.name;
+    const isSystem = SYSTEM_ROLE_CODES.has(r.code) ? 1 : 0;
+    const expanded = expandLegacyToGranular(r.permissions);
     const existing = queryOne<{ id: string }>(
       `SELECT id FROM roles WHERE organization_id = ? AND code = ?`,
       [organizationId, r.code],
     );
+    let roleId: string;
     if (existing) {
-      execute(`UPDATE roles SET permissions_json = ? WHERE id = ?`, [JSON.stringify(r.permissions), existing.id]);
-    } else {
+      roleId = existing.id;
       execute(
-        `INSERT INTO roles (id, organization_id, code, name, permissions_json) VALUES (?, ?, ?, ?, ?)`,
-        [newId('role'), organizationId, r.code, r.name, JSON.stringify(r.permissions)],
+        `UPDATE roles SET permissions_json = ?, description = COALESCE(description, ?), is_system = ?, updated_at = ? WHERE id = ?`,
+        [JSON.stringify(r.permissions), desc, isSystem, now, roleId],
+      );
+    } else {
+      roleId = newId('role');
+      execute(
+        `INSERT INTO roles (id, organization_id, code, name, description, is_system, permissions_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [roleId, organizationId, r.code, r.name, desc, isSystem, JSON.stringify(r.permissions), now, now],
+      );
+    }
+
+    // Sync normalized role_permissions junction table (only insert defaults if empty or system init)
+    const permCount = queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM role_permissions WHERE role_id = ?`, [roleId]);
+    if ((permCount?.cnt ?? 0) === 0) {
+      const codesToGrant = r.code === 'SUPER_ADMIN' ? ['*', ...expanded] : expanded;
+      for (const code of codesToGrant) {
+        execute(
+          `INSERT OR IGNORE INTO role_permissions (role_id, permission_code, granted_at) VALUES (?, ?, ?)`,
+          [roleId, code, now],
+        );
+      }
+    }
+  }
+
+  // Backfill user_roles for users belonging to this organization
+  const users = queryAll<{ id: string; role_code: string }>(
+    `SELECT id, role_code FROM users WHERE organization_id = ?`,
+    [organizationId],
+  );
+  for (const u of users) {
+    const role = queryOne<{ id: string }>(
+      `SELECT id FROM roles WHERE organization_id = ? AND code = ?`,
+      [organizationId, u.role_code],
+    );
+    if (role) {
+      execute(
+        `INSERT OR IGNORE INTO user_roles (user_id, role_id, assigned_by, assigned_at) VALUES (?, ?, NULL, ?)`,
+        [u.id, role.id, now],
       );
     }
   }
@@ -357,6 +421,7 @@ export function seedOphthalmologyHospitalData(organizationId: string, adminUserI
       [id, organizationId, code, name, domain],
     );
   }
+  backfillDefaultCategoryRanges(organizationId);
 
   // 5. Suppliers
   const supAlcon = newId('sup');
@@ -976,6 +1041,8 @@ export function seedOphthalmologyHospitalData(organizationId: string, adminUserI
   seedOpticalSuiteData(organizationId);
   // 13. Clinical Department Sub-Store Inventory, Batches, Min/Max, Ledger, Transfers & Adjustments
   seedDepartmentInventoryData(organizationId);
+  // 14. Categorize all demo products into Medicine (1001-1999), Frames (2001-2999), Lenses (3001-3999), Housekeeping (4001-4999)
+  ensureStandardDemoCategoriesAndCodes(organizationId);
 }
 
 export function seedPharmacyClinicalData(organizationId: string): void {
