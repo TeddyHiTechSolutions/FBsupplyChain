@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Settings } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { DataTable } from '../components/DataTable';
+import { useAuth } from '../context/AuthContext';
 
 interface ProductRow {
   id: string;
@@ -72,6 +73,9 @@ interface CatalogResponse {
 
 export function ProductsPage() {
   const qc = useQueryClient();
+  const { can } = useAuth();
+  const canCreateProduct = can('products:write');
+  const canManageCategories = can('company_settings:read', 'company_settings:update', 'company_settings:manage', 'org:write');
   const [showAdd, setShowAdd] = useState(false);
   const [catFilter, setCatFilter] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -163,25 +167,31 @@ export function ProductsPage() {
             Centralized catalog for IOLs, Pharmaceuticals, Surgical Consumables, Optical Frames, Lenses & Workshop Blanks
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Link
-            to="/company-settings?tab=categories"
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white text-slate-700 text-xs font-medium rounded-md hover:bg-slate-50 whitespace-nowrap"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            Manage Categories & Ranges
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setFeedback(null);
-              setShowAdd((s) => !s);
-            }}
-            className="px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0"
-          >
-            {showAdd ? 'Close Form' : 'Register New Product'}
-          </button>
-        </div>
+        {(canManageCategories || canCreateProduct) && (
+          <div className="flex items-center gap-2 shrink-0">
+            {canManageCategories && (
+              <Link
+                to="/company-settings?tab=categories"
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white text-slate-700 text-xs font-medium rounded-md hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                Manage Categories & Ranges
+              </Link>
+            )}
+            {canCreateProduct && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback(null);
+                  setShowAdd((s) => !s);
+                }}
+                className="px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                {showAdd ? 'Close Form' : 'Register New Product'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {feedback && (
@@ -201,7 +211,7 @@ export function ProductsPage() {
         </div>
       )}
 
-      {showAdd && (
+      {canCreateProduct && showAdd && (
         <form
           onSubmit={(e) => {
             e.preventDefault();

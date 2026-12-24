@@ -6,12 +6,16 @@ import { createServer as createViteServer } from 'vite';
 import { env } from './server/src/config/env.ts';
 import { initDatabase } from './server/src/database/db.ts';
 import { ensureStandardDepartmentsForAllOrgs } from './server/src/database/departmentHeadsSeed.ts';
+import { consolidateAllOrgsToCentralMainStore } from './server/src/database/centralStoreSeed.ts';
+import { syncRbacV2ForAllOrgs } from './server/src/database/rbacAuditSync.ts';
 import { closeMysqlPool, isMysqlConfigured, testMysqlConnection } from './server/src/database/mysql.ts';
 import { createApp } from './server/src/app.ts';
 
 async function startServer() {
   initDatabase();
   ensureStandardDepartmentsForAllOrgs();
+  consolidateAllOrgsToCentralMainStore();
+  syncRbacV2ForAllOrgs();
   const app = createApp();
   const httpServer = http.createServer(app);
 

@@ -13,7 +13,7 @@ export function OrganizationPage() {
   const [deptBranchId, setDeptBranchId] = useState('');
   const [deptCode, setDeptCode] = useState('');
   const [deptName, setDeptName] = useState('');
-  const [deptType, setDeptType] = useState('CATARACT');
+  const [deptType, setDeptType] = useState('OPD');
   const [msg, setMsg] = useState('');
 
   const createBranch = useMutation({
@@ -123,34 +123,40 @@ export function OrganizationPage() {
             }}
             className="grid grid-cols-1 sm:grid-cols-2 gap-3"
           >
-            <select
-              value={deptBranchId || orgSummary?.branches[0]?.id || ''}
-              onChange={(e) => setDeptBranchId(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
-            >
-              {orgSummary?.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+              <select
+                value={deptBranchId || orgSummary?.branches[0]?.id || ''}
+                onChange={(e) => setDeptBranchId(e.target.value)}
+                className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
+              >
+                {orgSummary.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="px-3 py-2 text-xs border border-slate-200 rounded-md bg-slate-50 text-slate-700 font-medium truncate">
+                {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+              </div>
+            )}
             <select
               value={deptType}
               onChange={(e) => setDeptType(e.target.value)}
               className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
             >
-              <option value="OPD">Ophthalmology OPD</option>
-              <option value="CATARACT">Cataract Surgery</option>
-              <option value="RETINA">Retina Unit</option>
-              <option value="GLAUCOMA">Glaucoma Clinic</option>
-              <option value="CORNEA">Cornea Unit</option>
-              <option value="OT">Operating Theatre</option>
-              <option value="STERILIZATION">Sterilization (CSSD)</option>
-              <option value="LAB">Laboratory</option>
+              <option value="OPD">OPD (Outpatient Department)</option>
+              <option value="OT">OR (Operating Room)</option>
+              <option value="OPTICAL">Optical Shop</option>
+              <option value="PHARMACY">Pharmacy</option>
+              <option value="HOUSEKEEPING">Housekeeping</option>
+              <option value="FINANCE_ADMIN">Finance and Administration</option>
+              <option value="CARD_ROOM">Card Room</option>
+              <option value="SECURITY">Security</option>
             </select>
             <input
               required
-              placeholder="Dept Code (e.g. RET-02)"
+              placeholder="Dept Code (e.g. OPD-01)"
               value={deptCode}
               onChange={(e) => setDeptCode(e.target.value.toUpperCase())}
               className="px-3 py-2 text-xs border border-slate-300 rounded-md font-mono"
@@ -177,7 +183,7 @@ export function OrganizationPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 text-sm font-semibold text-slate-900">
-            Hospital Branches ({orgSummary?.branches.length || 0})
+            Hospital Facility & Branch ({orgSummary?.branches.length || 0})
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse">

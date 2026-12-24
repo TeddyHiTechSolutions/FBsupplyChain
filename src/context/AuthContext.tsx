@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { apiRequest, registerUnauthorizedHandler, setAuthTokens } from '../api/client';
+import { apiRequest, registerForbiddenHandler, registerUnauthorizedHandler, setAuthTokens } from '../api/client';
 
 export interface AuthUser {
   userId: string;
@@ -43,42 +43,107 @@ export interface OrgSummaryData {
 }
 
 const CLIENT_PERMISSION_EQUIVALENTS: Record<string, string[]> = {
-  'org:read': ['company_settings:read', 'system_config:read', 'dashboard:read'],
+  // Organization & system settings
+  'org:read': ['company_settings:read', 'system_config:read'],
   'org:write': ['company_settings:update', 'company_settings:manage', 'system_config:create', 'system_config:update', 'system_config:manage'],
-  'company_settings:read': ['org:read'],
-  'company_settings:update': ['org:write', 'company_settings:manage'],
-  'company_settings:manage': ['org:write'],
+  'company_settings:read': ['company_settings:manage'],
+  'company_settings:update': ['company_settings:manage'],
+  'company_settings:manage': [],
+  'system_config:read': ['system_config:manage'],
+  'system_config:write': ['system_config:create', 'system_config:update', 'system_config:manage'],
+
+  // Users, roles & audit logs
   'users:read': ['users:manage'],
   'users:write': ['users:create', 'users:update', 'users:delete', 'users:manage'],
   'roles:read': ['roles:manage'],
   'roles:write': ['roles:create', 'roles:update', 'roles:delete', 'roles:manage'],
-  'products:read': ['inventory:read', 'optical:read', 'pharmacy:read'],
+  'audit:read': ['system_config:read', 'roles:manage', 'users:manage'],
+
+  // Products & Catalog
+  'products:read': ['inventory:read', 'optical:read', 'pharmacy:read', 'procurement:read', 'workshop:read', 'stock_requests:read'],
   'products:write': ['inventory:create', 'inventory:update', 'inventory:manage'],
+
+  // Warehouses & Central Main Store
   'warehouses:read': ['warehouses:manage', 'inventory:read'],
   'warehouses:write': ['warehouses:create', 'warehouses:update', 'warehouses:manage'],
+  'warehouses:approve': ['warehouses:manage'],
+
+  // Inventory
   'inventory:read': ['inventory:manage', 'warehouses:read'],
   'inventory:write': ['inventory:create', 'inventory:update', 'inventory:delete', 'inventory:manage'],
+  'inventory:approve': ['inventory:manage'],
+  'inventory:issue': ['inventory:manage'],
+
+  // Procurement & Suppliers
   'procurement:read': ['procurement:manage', 'suppliers:read'],
   'procurement:write': ['procurement:create', 'procurement:update', 'procurement:manage', 'suppliers:create', 'suppliers:update'],
   'procurement:approve': ['procurement:manage'],
+  'procurement:reject': ['procurement:manage'],
   'procurement:receive': ['procurement:create', 'procurement:update', 'inventory:create', 'procurement:manage'],
+
+  // Inter-warehouse transfers
   'transfers:read': ['warehouses:read', 'inventory:read'],
-  'transfers:write': ['warehouses:create', 'warehouses:update', 'inventory:update', 'warehouses:manage'],
+  'transfers:write': ['warehouses:create', 'warehouses:update', 'warehouses:issue', 'inventory:issue', 'warehouses:manage'],
   'transfers:approve': ['warehouses:approve', 'inventory:approve', 'warehouses:manage'],
-  'departments:read': ['inventory:read', 'dashboard:read'],
-  'departments:write': ['inventory:create', 'inventory:update', 'inventory:manage'],
-  'departments:issue': ['inventory:create', 'inventory:update', 'inventory:manage'],
-  'departments:approve': ['inventory:approve', 'inventory:manage'],
+
+  // Departments & sub-store operations
+  'departments:read': ['departments:manage', 'stock_requests:read'],
+  'departments:write': ['departments:create', 'departments:update', 'departments:manage'],
+  'departments:issue': ['departments:issue', 'departments:manage', 'stock_requests:issue', 'inventory:issue'],
+  'departments:approve': ['departments:approve', 'departments:manage', 'stock_requests:approve'],
+  'departments:reject': ['departments:reject', 'departments:manage', 'stock_requests:reject'],
+
+  // Stock Item Requests (SIR)
+  'stock_requests:read': ['stock_requests:manage', 'departments:read'],
+  'stock_requests:create': ['stock_requests:manage', 'departments:create'],
+  'stock_requests:update': ['stock_requests:manage', 'departments:update'],
+  'stock_requests:delete': ['stock_requests:manage', 'departments:delete'],
+  'stock_requests:approve': ['stock_requests:manage', 'departments:approve', 'approvals:approve'],
+  'stock_requests:reject': ['stock_requests:manage', 'departments:reject', 'approvals:reject'],
+  'stock_requests:issue': ['stock_requests:manage', 'departments:issue', 'inventory:issue'],
+
+  // Pharmacy
   'pharmacy:read': ['pharmacy:manage', 'customers:read'],
   'pharmacy:write': ['pharmacy:create', 'pharmacy:update', 'pharmacy:manage', 'sales_pos:create'],
-  'optical:read': ['optical:manage', 'sales_pos:read', 'customers:read'],
+
+  // Optical Shop
+  'optical:read': ['optical:manage', 'sales_pos:read'],
   'optical:write': ['optical:create', 'optical:update', 'optical:manage'],
   'optical:pos': ['optical:create', 'sales_pos:create', 'sales_pos:manage'],
+  'optical:rx_write': ['optical:create', 'optical:update', 'customers:update'],
+  'optical:rx_verify': ['optical:approve', 'optical:manage'],
+  'optical:discount_approve': ['sales_pos:approve', 'optical:approve', 'optical:manage'],
+  'optical:refund_approve': ['sales_pos:refund', 'optical:refund', 'optical:manage'],
+  'optical:price_write': ['optical:update', 'optical:manage'],
+  'optical:cost_view': ['finance:read', 'optical:manage'],
+
+  // Workshop
   'workshop:read': ['workshop:manage'],
   'workshop:write': ['workshop:create', 'workshop:update', 'workshop:manage'],
+  'workshop:assign': ['workshop:update', 'workshop:issue', 'workshop:manage'],
+  'workshop:qc': ['workshop:approve', 'workshop:reject', 'workshop:manage'],
+
+  // Finance
   'finance:read': ['finance:manage'],
   'finance:write': ['finance:create', 'finance:update', 'finance:approve', 'finance:manage'],
-  'approvals:act': ['finance:approve', 'procurement:approve', 'inventory:approve', 'warehouses:approve', 'system_config:approve', 'system_config:reject'],
+
+  // Approvals engine
+  'approvals:read': ['approvals:manage', 'approvals:approve', 'approvals:reject', 'approvals:act'],
+  'approvals:act': [
+    'approvals:approve',
+    'approvals:reject',
+    'approvals:manage',
+    'finance:approve',
+    'procurement:approve',
+    'inventory:approve',
+    'warehouses:approve',
+    'stock_requests:approve',
+    'departments:approve',
+    'system_config:approve',
+    'system_config:reject',
+  ],
+
+  // Reports
   'reports:read': ['reports:export', 'reports:print', 'reports:manage'],
 };
 
@@ -127,7 +192,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setOrgSummary(data);
     setSelectedBranchId((prev) => {
       if (prev && data.branches.some((b) => b.id === prev)) return prev;
-      return '';
+      return data.branches[0]?.id || '';
     });
     setSelectedWarehouseId((prev) => {
       if (prev && data.warehouses.some((w) => w.id === prev)) return prev;
@@ -184,8 +249,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setOrgSummary(null);
     });
+    registerForbiddenHandler(() => {
+      void refreshUser();
+    });
     void recheckBootstrap();
-  }, [recheckBootstrap]);
+  }, [recheckBootstrap, refreshUser]);
+
+  // Keep active user's permissions synchronized with backend role changes without requiring re-login
+  useEffect(() => {
+    if (!user?.userId) return;
+    const sync = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshUser();
+      }
+    };
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    const interval = window.setInterval(sync, 15_000);
+    return () => {
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+      window.clearInterval(interval);
+    };
+  }, [user?.userId, refreshUser]);
 
   const completeAuth = useCallback(
     async (data: { accessToken: string; refreshToken?: string; user: AuthUser }) => {

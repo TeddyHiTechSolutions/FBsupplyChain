@@ -12,162 +12,243 @@ export const DEFAULT_ROLES = [
     code: 'BRANCH_MANAGER',
     name: 'Branch Manager',
     permissions: [
-      'org:read',
+      'dashboard:read',
+      'company_settings:read',
+      'system_config:read',
       'inventory:read',
+      'warehouses:read',
       'procurement:read',
       'procurement:approve',
-      'transfers:read',
-      'transfers:approve',
+      'procurement:reject',
+      'suppliers:read',
+      'warehouses:approve',
+      'inventory:approve',
       'departments:read',
       'departments:approve',
+      'departments:reject',
+      'stock_requests:read',
+      'stock_requests:approve',
+      'stock_requests:reject',
+      'approvals:read',
+      'approvals:approve',
+      'approvals:reject',
       'pharmacy:read',
       'optical:read',
-      'optical:pos',
-      'optical:discount_approve',
-      'optical:refund_approve',
-      'optical:cost_view',
+      'optical:create',
+      'optical:approve',
+      'optical:refund',
+      'sales_pos:read',
+      'sales_pos:create',
+      'sales_pos:approve',
+      'sales_pos:refund',
+      'customers:read',
       'workshop:read',
-      'workshop:assign',
-      'workshop:qc',
+      'workshop:approve',
+      'workshop:reject',
       'finance:read',
       'reports:read',
-      'approvals:act',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
     code: 'SUPPLY_CHAIN_MGR',
     name: 'Supply Chain & Procurement Manager',
     permissions: [
-      'org:read',
-      'products:read',
-      'products:write',
+      'dashboard:read',
       'warehouses:read',
-      'warehouses:write',
+      'warehouses:create',
+      'warehouses:update',
+      'warehouses:approve',
+      'warehouses:issue',
+      'warehouses:manage',
       'inventory:read',
-      'inventory:write',
+      'inventory:create',
+      'inventory:update',
+      'inventory:approve',
+      'inventory:issue',
+      'inventory:manage',
       'procurement:read',
-      'procurement:write',
+      'procurement:create',
+      'procurement:update',
       'procurement:approve',
-      'transfers:read',
-      'transfers:write',
-      'transfers:approve',
+      'procurement:reject',
+      'procurement:manage',
+      'suppliers:read',
+      'suppliers:create',
+      'suppliers:update',
       'departments:read',
-      'departments:write',
       'departments:approve',
+      'departments:reject',
+      'departments:issue',
+      'stock_requests:read',
+      'stock_requests:approve',
+      'stock_requests:reject',
+      'stock_requests:issue',
+      'approvals:read',
+      'approvals:approve',
+      'approvals:reject',
       'reports:read',
-      'approvals:act',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
     code: 'STORE_MANAGER',
     name: 'Warehouse & Store Manager',
     permissions: [
-      'org:read',
-      'products:read',
+      'dashboard:read',
       'warehouses:read',
+      'warehouses:create',
+      'warehouses:update',
+      'warehouses:issue',
       'inventory:read',
-      'inventory:write',
+      'inventory:create',
+      'inventory:update',
+      'inventory:approve',
+      'inventory:issue',
       'procurement:read',
-      'procurement:receive',
-      'transfers:read',
-      'transfers:write',
+      'procurement:create',
+      'procurement:update',
+      'suppliers:read',
       'departments:read',
+      'departments:approve',
+      'departments:reject',
       'departments:issue',
+      'stock_requests:read',
+      'stock_requests:approve',
+      'stock_requests:reject',
+      'stock_requests:issue',
+      'stock_requests:print',
+      'stock_requests:export',
+      'approvals:read',
+      'approvals:approve',
+      'approvals:reject',
       'reports:read',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
     code: 'PHARMACIST',
     name: 'Ophthalmic Pharmacist',
     permissions: [
-      'org:read',
-      'products:read',
       'inventory:read',
       'pharmacy:read',
-      'pharmacy:write',
+      'pharmacy:create',
+      'pharmacy:update',
+      'pharmacy:issue',
+      'pharmacy:print',
+      'sales_pos:read',
+      'sales_pos:create',
+      'sales_pos:print',
+      'customers:read',
+      'customers:create',
       'departments:read',
+      'stock_requests:read',
+      'stock_requests:create',
+      'stock_requests:update',
+      'stock_requests:print',
       'reports:read',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
     code: 'OPTICAL_MANAGER',
     name: 'Optical Shop Manager',
     permissions: [
-      'org:read',
-      'products:read',
-      'products:write',
       'inventory:read',
-      'inventory:write',
       'optical:read',
-      'optical:write',
-      'optical:pos',
-      'optical:rx_write',
-      'optical:rx_verify',
-      'optical:discount_approve',
-      'optical:refund_approve',
-      'optical:price_write',
-      'optical:cost_view',
+      'optical:create',
+      'optical:update',
+      'optical:approve',
+      'optical:refund',
+      'optical:print',
+      'optical:export',
+      'sales_pos:read',
+      'sales_pos:create',
+      'sales_pos:update',
+      'sales_pos:approve',
+      'sales_pos:refund',
+      'sales_pos:print',
+      'customers:read',
+      'customers:create',
+      'customers:update',
       'workshop:read',
-      'workshop:write',
-      'workshop:assign',
-      'workshop:qc',
+      'workshop:create',
+      'workshop:update',
+      'workshop:issue',
+      'workshop:approve',
+      'workshop:reject',
+      'departments:read',
+      'stock_requests:read',
+      'stock_requests:create',
+      'stock_requests:update',
+      'stock_requests:print',
       'reports:read',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
     code: 'OPTICAL_CASHIER',
     name: 'Optical Retail Cashier',
     permissions: [
-      'org:read',
-      'products:read',
       'inventory:read',
       'optical:read',
-      'optical:write',
-      'optical:pos',
-      'reports:read',
+      'optical:create',
+      'sales_pos:read',
+      'sales_pos:create',
+      'sales_pos:print',
+      'customers:read',
+      'customers:create',
     ],
   },
   {
     code: 'OPTICIAN',
     name: 'Clinical Optometrist / Optician',
     permissions: [
-      'org:read',
-      'products:read',
       'inventory:read',
       'optical:read',
-      'optical:write',
-      'optical:pos',
-      'optical:rx_write',
-      'optical:rx_verify',
+      'optical:create',
+      'optical:update',
+      'optical:approve',
+      'customers:read',
+      'customers:create',
+      'customers:update',
+      'sales_pos:read',
+      'sales_pos:create',
+      'sales_pos:print',
       'workshop:read',
-      'reports:read',
     ],
   },
   {
     code: 'WORKSHOP_SUPERVISOR',
     name: 'Optical Workshop Supervisor',
     permissions: [
-      'org:read',
-      'products:read',
       'inventory:read',
-      'inventory:write',
       'optical:read',
       'workshop:read',
-      'workshop:write',
-      'workshop:assign',
-      'workshop:qc',
+      'workshop:create',
+      'workshop:update',
+      'workshop:issue',
+      'workshop:approve',
+      'workshop:reject',
+      'workshop:print',
       'reports:read',
+      'reports:print',
     ],
   },
   {
     code: 'QC_INSPECTOR',
     name: 'Optical Quality Control Inspector',
     permissions: [
-      'org:read',
-      'products:read',
       'optical:read',
       'workshop:read',
-      'workshop:qc',
+      'workshop:approve',
+      'workshop:reject',
+      'workshop:print',
       'reports:read',
     ],
   },
@@ -175,29 +256,40 @@ export const DEFAULT_ROLES = [
     code: 'WORKSHOP_TECH',
     name: 'Optical Workshop Technician',
     permissions: [
-      'org:read',
-      'products:read',
       'inventory:read',
-      'inventory:write',
       'workshop:read',
-      'workshop:write',
+      'workshop:create',
+      'workshop:update',
+      'workshop:print',
     ],
   },
   {
     code: 'FINANCE_MANAGER',
     name: 'Finance & Accounting Manager',
     permissions: [
-      'org:read',
+      'dashboard:read',
       'inventory:read',
       'procurement:read',
       'procurement:approve',
+      'procurement:reject',
+      'suppliers:read',
       'optical:read',
-      'optical:cost_view',
-      'optical:refund_approve',
+      'optical:refund',
+      'sales_pos:refund',
       'finance:read',
-      'finance:write',
+      'finance:create',
+      'finance:update',
+      'finance:approve',
+      'finance:reject',
+      'finance:print',
+      'finance:export',
+      'stock_requests:read',
+      'approvals:read',
+      'approvals:approve',
+      'approvals:reject',
       'reports:read',
-      'approvals:act',
+      'reports:print',
+      'reports:export',
     ],
   },
   {
@@ -205,18 +297,33 @@ export const DEFAULT_ROLES = [
     name: 'Department Head',
     permissions: [
       'departments:read',
-      'departments:write',
+      'departments:create',
+      'departments:update',
+      'departments:print',
+      'departments:export',
+      'stock_requests:read',
+      'stock_requests:create',
+      'stock_requests:update',
+      'stock_requests:delete',
+      'stock_requests:print',
+      'stock_requests:export',
     ],
   },
 ];
-
 
 export function seedPermissionsCatalog(): void {
   const canonical = buildCanonicalPermissions();
   for (const p of canonical) {
     execute(
-      `INSERT OR IGNORE INTO permissions (id, code, module_code, module_name, action_code, action_label, description, is_legacy)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+      `INSERT INTO permissions (id, code, module_code, module_name, action_code, action_label, description, is_legacy)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(code) DO UPDATE SET
+         module_code = excluded.module_code,
+         module_name = excluded.module_name,
+         action_code = excluded.action_code,
+         action_label = excluded.action_label,
+         description = excluded.description,
+         is_legacy = 0`,
       [newId('perm'), p.code, p.moduleCode, p.moduleName, p.actionCode, p.actionLabel, p.description],
     );
   }
@@ -229,6 +336,7 @@ export function seedRolesForOrganization(organizationId: string): void {
     const desc = ROLE_DESCRIPTIONS[r.code] || r.name;
     const isSystem = SYSTEM_ROLE_CODES.has(r.code) ? 1 : 0;
     const expanded = expandLegacyToGranular(r.permissions);
+    const jsonToStore = r.code === 'SUPER_ADMIN' ? ['*'] : expanded;
     const existing = queryOne<{ id: string }>(
       `SELECT id FROM roles WHERE organization_id = ? AND code = ?`,
       [organizationId, r.code],
@@ -237,19 +345,19 @@ export function seedRolesForOrganization(organizationId: string): void {
     if (existing) {
       roleId = existing.id;
       execute(
-        `UPDATE roles SET permissions_json = ?, description = COALESCE(description, ?), is_system = ?, updated_at = ? WHERE id = ?`,
-        [JSON.stringify(r.permissions), desc, isSystem, now, roleId],
+        `UPDATE roles SET description = COALESCE(description, ?), is_system = ?, updated_at = ? WHERE id = ?`,
+        [desc, isSystem, now, roleId],
       );
     } else {
       roleId = newId('role');
       execute(
         `INSERT INTO roles (id, organization_id, code, name, description, is_system, permissions_json, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [roleId, organizationId, r.code, r.name, desc, isSystem, JSON.stringify(r.permissions), now, now],
+        [roleId, organizationId, r.code, r.name, desc, isSystem, JSON.stringify(jsonToStore), now, now],
       );
     }
 
-    // Sync normalized role_permissions junction table (only insert defaults if empty or system init)
+    // Sync normalized role_permissions junction table (only insert defaults if empty)
     const permCount = queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM role_permissions WHERE role_id = ?`, [roleId]);
     if ((permCount?.cnt ?? 0) === 0) {
       const codesToGrant = r.code === 'SUPER_ADMIN' ? ['*', ...expanded] : expanded;
@@ -259,6 +367,11 @@ export function seedRolesForOrganization(organizationId: string): void {
           [roleId, code, now],
         );
       }
+      execute(`UPDATE roles SET permissions_json = ?, updated_at = ? WHERE id = ?`, [
+        JSON.stringify(jsonToStore),
+        now,
+        roleId,
+      ]);
     }
   }
 
@@ -291,7 +404,7 @@ export function seedOphthalmologyHospitalData(organizationId: string, adminUserI
 
   execute(
     `INSERT INTO branches (id, organization_id, code, name, is_head_office, doc_prefix, manager_name, address, phone, status, created_at)
-     VALUES (?, ?, 'HO-MAIN', 'Central Eye Institute & Head Office', 1, 'HO', 'Dr. Clara Mensah', '420 Vision Plaza, Medical District', '+1-555-0100', 'ACTIVE', ?)`,
+     VALUES (?, ?, 'HO-MAIN', 'Mekelle Main Branch', 1, 'MKL', 'Dr. Clara Mensah', 'Mekelle, Tigray, Ethiopia', '+251-34-440-0000', 'ACTIVE', ?)`,
     [bMain, organizationId, created],
   );
   execute(
@@ -305,17 +418,16 @@ export function seedOphthalmologyHospitalData(organizationId: string, adminUserI
     [bWest, organizationId, created],
   );
 
-  // 2. Departments & Business Units
+  // 2. Departments & Business Units (8 approved departments on Mekelle Main Branch)
   const depts = [
-    [bMain, 'OPD-01', 'Ophthalmology Consultation', 'OPD', 'CC-101'],
-    [bMain, 'CAT-01', 'Cataract Surgery Suite', 'CATARACT', 'CC-201'],
-    [bMain, 'RET-01', 'Retina & Vitreoretinal Unit', 'RETINA', 'CC-202'],
-    [bMain, 'GLAU-01', 'Glaucoma & Laser Clinic', 'GLAUCOMA', 'CC-203'],
-    [bMain, 'OT-01', 'Main Operating Theatre', 'OT', 'CC-301'],
-    [bMain, 'CSSD-01', 'Central Sterilization (CSSD)', 'STERILIZATION', 'CC-401'],
-    [bNorth, 'CAT-02', 'North Cataract OT', 'CATARACT', 'CC-210'],
-    [bNorth, 'CORN-02', 'Cornea & Refractive Unit', 'CORNEA', 'CC-211'],
-    [bWest, 'OPD-03', 'Westside Eye OPD & Emergency', 'EMERGENCY', 'CC-130'],
+    [bMain, 'OPD-01', 'OPD (Outpatient Department)', 'OPD', 'CC-101'],
+    [bMain, 'OR-01', 'OR (Operating Room)', 'OT', 'CC-201'],
+    [bMain, 'OPT-01', 'Optical Shop', 'OPTICAL', 'CC-301'],
+    [bMain, 'PHM-01', 'Pharmacy', 'PHARMACY', 'CC-401'],
+    [bMain, 'HSK-01', 'Housekeeping', 'HOUSEKEEPING', 'CC-501'],
+    [bMain, 'FIN-01', 'Finance and Administration', 'FINANCE_ADMIN', 'CC-601'],
+    [bMain, 'CRD-01', 'Card Room', 'CARD_ROOM', 'CC-701'],
+    [bMain, 'SEC-01', 'Security', 'SECURITY', 'CC-801'],
   ] as const;
 
   const deptIds: Record<string, string> = {};
@@ -2236,11 +2348,8 @@ export function seedDepartmentInventoryData(organizationId: string): void {
     organizationId,
   ]);
 
-  const catSuite = findDept('CAT-01');
-  const mainOt = findDept('OT-01');
-  const retinaUnit = findDept('RET-01');
-  const cssdUnit = findDept('CSSD-01');
-  const catNorth = findDept('CAT-02');
+  const mainOr = findDept('OR-01');
+  const opdDept = findDept('OPD-01');
 
   const pIol21 = findProd('IOL-SN60-210');
   const pIol22 = findProd('IOL-TOR-220');
@@ -2249,7 +2358,7 @@ export function seedDepartmentInventoryData(organizationId: string): void {
   const pSuture = findProd('SURG-NYL-100');
   const pMoxi = findProd('RX-MOXI-5ML');
 
-  if (!catSuite || !mainOt || !pIol21 || !pOvd || !pKnife) return;
+  if (!mainOr || !opdDept || !pIol21 || !pOvd || !pKnife) return;
 
   const seedLines: Array<{
     dept: { id: string; branch_id: string };
@@ -2260,115 +2369,76 @@ export function seedDepartmentInventoryData(organizationId: string): void {
     batches: Array<{ batch: string; exp: string | null; qty: number }>;
   }> = [
     {
-      dept: catSuite,
+      dept: mainOr,
       prod: pIol21,
       min: 6,
       max: 24,
       reorderQty: 12,
       batches: [
-        { batch: 'CAT-IOL21-27A', exp: '2027-01-18', qty: 5 }, // Near expiry
-        { batch: 'CAT-IOL21-28B', exp: '2028-06-30', qty: 9 },
+        { batch: 'OR-IOL21-27A', exp: '2027-01-18', qty: 5 }, // Near expiry
+        { batch: 'OR-IOL21-28B', exp: '2028-06-30', qty: 9 },
       ],
     },
     ...(pIol22
       ? [
           {
-            dept: catSuite,
+            dept: mainOr,
             prod: pIol22,
             min: 5,
             max: 16,
             reorderQty: 8,
-            batches: [{ batch: 'CAT-TOR22-28A', exp: '2028-09-30', qty: 2 }], // Low stock alert
+            batches: [{ batch: 'OR-TOR22-28A', exp: '2028-09-30', qty: 2 }], // Low stock alert
           },
         ]
       : []),
     {
-      dept: catSuite,
-      prod: pOvd,
-      min: 8,
-      max: 30,
-      reorderQty: 16,
-      batches: [
-        { batch: 'CAT-OVD-27A', exp: '2027-02-10', qty: 6 }, // Near expiry
-        { batch: 'CAT-OVD-28A', exp: '2028-04-15', qty: 12 },
-      ],
-    },
-    {
-      dept: mainOt,
+      dept: mainOr,
       prod: pOvd,
       min: 10,
       max: 36,
       reorderQty: 20,
       batches: [
-        { batch: 'OT-OVD-EXP25', exp: '2025-10-31', qty: 2 }, // Expired batch to demonstrate disposal/FEFO block
-        { batch: 'OT-OVD-27C', exp: '2027-04-15', qty: 4 }, // Low non-expired stock -> Reorder notification
+        { batch: 'OR-OVD-EXP25', exp: '2025-10-31', qty: 2 }, // Expired batch to demonstrate disposal/FEFO block
+        { batch: 'OR-OVD-27C', exp: '2027-04-15', qty: 4 }, // Low non-expired stock -> Reorder notification
       ],
     },
     {
-      dept: mainOt,
+      dept: mainOr,
       prod: pKnife,
       min: 12,
       max: 48,
       reorderQty: 24,
-      batches: [{ batch: 'OT-KNF-29A', exp: '2029-01-31', qty: 22 }],
+      batches: [{ batch: 'OR-KNF-29A', exp: '2029-01-31', qty: 22 }],
     },
     ...(pSuture
       ? [
           {
-            dept: mainOt,
+            dept: mainOr,
             prod: pSuture,
             min: 10,
             max: 40,
             reorderQty: 20,
-            batches: [{ batch: 'OT-SUT-28B', exp: '2028-11-30', qty: 18 }],
+            batches: [{ batch: 'OR-SUT-28B', exp: '2028-11-30', qty: 18 }],
           },
         ]
       : []),
-    ...(retinaUnit
+    {
+      dept: opdDept,
+      prod: pKnife,
+      min: 10,
+      max: 30,
+      reorderQty: 15,
+      batches: [{ batch: 'OPD-KNF-28A', exp: '2028-07-30', qty: 6 }], // Low stock alert
+    },
+    ...(pMoxi
       ? [
           {
-            dept: retinaUnit,
-            prod: pKnife,
-            min: 10,
-            max: 30,
-            reorderQty: 15,
-            batches: [{ batch: 'RET-KNF-28A', exp: '2028-07-30', qty: 6 }], // Low stock alert
-          },
-          ...(pMoxi
-            ? [
-                {
-                  dept: retinaUnit,
-                  prod: pMoxi,
-                  min: 6,
-                  max: 24,
-                  reorderQty: 12,
-                  batches: [{ batch: 'RET-MOX-27B', exp: '2027-02-28', qty: 10 }],
-                },
-              ]
-            : []),
-        ]
-      : []),
-    ...(cssdUnit && pSuture
-      ? [
-          {
-            dept: cssdUnit,
-            prod: pSuture,
-            min: 8,
-            max: 32,
-            reorderQty: 16,
-            batches: [{ batch: 'CSSD-SUT-28A', exp: '2028-11-30', qty: 14 }],
-          },
-        ]
-      : []),
-    ...(catNorth
-      ? [
-          {
-            dept: catNorth,
-            prod: pIol21,
-            min: 4,
-            max: 16,
-            reorderQty: 8,
-            batches: [{ batch: 'NCAT-IOL-28A', exp: '2028-05-31', qty: 6 }],
+            dept: opdDept,
+            prod: pMoxi,
+            min: 6,
+            max: 24,
+            reorderQty: 12,
+            batches: [{ batch: 'OPD-MOX-27B', exp: '2027-02-28', qty: 10 }],
           },
         ]
       : []),
@@ -2446,32 +2516,32 @@ export function seedDepartmentInventoryData(organizationId: string): void {
     }
   }
 
-  // Record one historical surgical consumption entry in Cataract Suite ledger
-  const catIolBal = queryOne<{ qty_on_hand: number }>(
+  // Record one historical surgical consumption entry in OR-01 ledger
+  const orIolBal = queryOne<{ qty_on_hand: number }>(
     `SELECT qty_on_hand FROM department_stock_balances WHERE department_id = ? AND product_id = ?`,
-    [catSuite.id, pIol21.id],
+    [mainOr.id, pIol21.id],
   );
-  if (catIolBal && catIolBal.qty_on_hand > 1) {
+  if (orIolBal && orIolBal.qty_on_hand > 1) {
     execute(
-      `UPDATE department_stock_batches SET qty_on_hand = qty_on_hand - 1 WHERE department_id = ? AND product_id = ? AND batch_number = 'CAT-IOL21-27A'`,
-      [catSuite.id, pIol21.id],
+      `UPDATE department_stock_batches SET qty_on_hand = qty_on_hand - 1 WHERE department_id = ? AND product_id = ? AND batch_number = 'OR-IOL21-27A'`,
+      [mainOr.id, pIol21.id],
     );
     execute(
       `UPDATE department_stock_balances SET qty_on_hand = qty_on_hand - 1, updated_at = ? WHERE department_id = ? AND product_id = ?`,
-      [now, catSuite.id, pIol21.id],
+      [now, mainOr.id, pIol21.id],
     );
     totalDeptOpeningValue -= pIol21.standard_cost;
     execute(
       `INSERT INTO department_stock_ledger (id, organization_id, branch_id, department_id, product_id, batch_number, expiry_date, tx_number, tx_type, qty_delta, balance_after, unit_cost, total_value, reference_type, patient_or_case_ref, reason, performed_by, performed_by_name, created_at)
-       VALUES (?, ?, ?, ?, ?, 'CAT-IOL21-27A', '2027-01-18', ?, 'CONSUMPTION', -1, ?, ?, ?, 'OT_CASE', 'CASE-CAT-2026-0412 (OD Phaco)', 'Right eye phacoemulsification + foldable IOL implantation', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'OR-IOL21-27A', '2027-01-18', ?, 'CONSUMPTION', -1, ?, ?, ?, 'OT_CASE', 'CASE-OR-2026-0412 (OD Phaco)', 'Right eye phacoemulsification + foldable IOL implantation', ?, ?, ?)`,
       [
         newId('dlgr'),
         organizationId,
-        catSuite.branch_id,
-        catSuite.id,
+        mainOr.branch_id,
+        mainOr.id,
         pIol21.id,
-        nextDocNumber(organizationId, catSuite.branch_id, 'DPTX'),
-        catIolBal.qty_on_hand - 1,
+        nextDocNumber(organizationId, mainOr.branch_id, 'DPTX'),
+        orIolBal.qty_on_hand - 1,
         pIol21.standard_cost,
         -pIol21.standard_cost,
         actorId,
@@ -2503,19 +2573,19 @@ export function seedDepartmentInventoryData(organizationId: string): void {
     }
   }
 
-  // Pending Dept-to-Dept Transfer (OT-01 -> CAT-01) awaiting authorization
+  // Pending Dept-to-Dept Transfer (OR-01 -> OPD-01) awaiting authorization
   const dtrfId = newId('dtrf');
   execute(
     `INSERT INTO department_transfers (id, organization_id, transfer_number, from_branch_id, from_department_id, to_branch_id, to_department_id, status, notes, requested_by, requested_by_name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_AUTH', 'Morning cataract OT list requires extra 2.75mm slit knives from Main OT', ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_AUTH', 'Outpatient procedure room requires extra 2.75mm slit knives from OR', ?, ?, ?)`,
     [
       dtrfId,
       organizationId,
-      nextDocNumber(organizationId, mainOt.branch_id, 'DTRF'),
-      mainOt.branch_id,
-      mainOt.id,
-      catSuite.branch_id,
-      catSuite.id,
+      nextDocNumber(organizationId, mainOr.branch_id, 'DTRF'),
+      mainOr.branch_id,
+      mainOr.id,
+      opdDept.branch_id,
+      opdDept.id,
       actorId,
       actorName,
       now,
@@ -2523,20 +2593,20 @@ export function seedDepartmentInventoryData(organizationId: string): void {
   );
   execute(
     `INSERT INTO department_transfer_items (id, transfer_id, product_id, batch_number, expiry_date, qty_requested, qty_dispatched, qty_received, unit_cost)
-     VALUES (?, ?, ?, 'OT-KNF-29A', '2029-01-31', 5, 0, 0, ?)`,
+     VALUES (?, ?, ?, 'OR-KNF-29A', '2029-01-31', 5, 0, 0, ?)`,
     [newId('dtrfi'), dtrfId, pKnife.id, pKnife.standard_cost],
   );
 
-  // Pending Stock Adjustment awaiting approval in CAT-01
+  // Pending Stock Adjustment awaiting approval in OR-01
   execute(
     `INSERT INTO department_stock_adjustments (id, organization_id, branch_id, department_id, adjustment_number, product_id, batch_number, expiry_date, adjustment_type, qty, unit_cost, reason, status, requested_by, requested_by_name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'CAT-OVD-28A', '2028-04-15', 'DECREASE', 1, ?, 'Sterile foil pouch seal compromised during morning trolley prep', 'PENDING_APPROVAL', ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 'OR-OVD-27C', '2027-04-15', 'DECREASE', 1, ?, 'Sterile foil pouch seal compromised during morning trolley prep', 'PENDING_APPROVAL', ?, ?, ?)`,
     [
       newId('dadj'),
       organizationId,
-      catSuite.branch_id,
-      catSuite.id,
-      nextDocNumber(organizationId, catSuite.branch_id, 'DADJ'),
+      mainOr.branch_id,
+      mainOr.id,
+      nextDocNumber(organizationId, mainOr.branch_id, 'DADJ'),
       pOvd.id,
       pOvd.standard_cost,
       actorId,

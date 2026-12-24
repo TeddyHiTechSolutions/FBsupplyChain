@@ -59,9 +59,9 @@ export function WarehousesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Warehouses, Storage Zones & Locations</h1>
+        <h1 className="text-xl font-bold text-slate-900">Central Main Store &amp; Storage Locations</h1>
         <p className="text-xs text-slate-600 mt-0.5">
-          Manage branch-assigned medical stores, cold-chain zones, racks, shelves, bins, and stock valuations
+          Manage the primary Central Main Store, cold-chain zones, racks, shelves, bins, and stock valuations. Additional stores can be added here whenever needed.
         </p>
       </div>
 
@@ -75,18 +75,24 @@ export function WarehousesPage() {
         className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
       >
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Branch</label>
-          <select
-            value={branchId || orgSummary?.branches[0]?.id || ''}
-            onChange={(e) => setBranchId(e.target.value)}
-            className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-md bg-white"
-          >
-            {orgSummary?.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+          <label className="block text-xs font-medium text-slate-700 mb-1">Facility Branch</label>
+          {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+            <select
+              value={branchId || orgSummary?.branches[0]?.id || ''}
+              onChange={(e) => setBranchId(e.target.value)}
+              className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-md bg-white"
+            >
+              {orgSummary.branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-md bg-slate-50 text-slate-700 font-medium truncate">
+              {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+            </div>
+          )}
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-700 mb-1">Warehouse Code</label>
@@ -155,7 +161,7 @@ export function WarehousesPage() {
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">{w.active_skus}</td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold">
-                    ${(w.stock_value || 0).toFixed(2)}
+                    {orgSummary?.organization.currency || 'ETB'} {(w.stock_value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                 </tr>
               ))}

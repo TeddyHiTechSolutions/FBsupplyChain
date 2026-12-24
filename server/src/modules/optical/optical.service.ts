@@ -4,6 +4,7 @@ import type { AuthContext } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
 import { postBalancedJournal } from '../finance/finance.service.ts';
 import { issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory.service.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 
 export type OpticalPaymentMethod = 'CASH' | 'CARD' | 'MOBILE' | 'TELEBIRR' | 'INSURANCE' | 'CREDIT';
 
@@ -16,17 +17,15 @@ export interface SplitPaymentInput {
 export function canViewOpticalCosts(auth: AuthContext): boolean {
   return (
     auth.isSuperAdmin ||
-    auth.permissions.includes('*') ||
-    auth.permissions.includes('optical:cost_view') ||
-    auth.permissions.includes('finance:read')
+    hasPermissionMatch(auth.permissions, 'optical:cost_view') ||
+    hasPermissionMatch(auth.permissions, 'finance:read')
   );
 }
 
 export function hasOpticalDiscountApproval(auth: AuthContext): boolean {
   return (
     auth.isSuperAdmin ||
-    auth.permissions.includes('*') ||
-    auth.permissions.includes('optical:discount_approve')
+    hasPermissionMatch(auth.permissions, 'optical:discount_approve')
   );
 }
 
@@ -805,7 +804,7 @@ export function processOpticalReturnAtomic(params: {
   refundMethod: 'CASH' | 'CARD' | 'TELEBIRR' | 'CREDIT_REVERSAL';
   registerId?: string;
 }) {
-  if (params.refundAmount > 0 && !params.auth.isSuperAdmin && !params.auth.permissions.includes('*') && !params.auth.permissions.includes('optical:refund_approve')) {
+  if (params.refundAmount > 0 && !params.auth.isSuperAdmin && !hasPermissionMatch(params.auth.permissions, 'optical:refund_approve')) {
     throw new AppError(403, 'Refund approval permission (optical:refund_approve) required for monetary refunds', 'REFUND_APPROVAL_REQUIRED');
   }
 

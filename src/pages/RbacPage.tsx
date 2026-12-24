@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -82,9 +83,9 @@ type TabKey = 'roles' | 'staff' | 'audit';
 
 export function RbacPage() {
   const { user, orgSummary, can, refreshUser } = useAuth();
-  const canCreateRole = can('roles:create', 'roles:manage', 'users:write');
-  const canUpdateRole = can('roles:update', 'roles:manage', 'users:write');
-  const canDeleteRole = can('roles:delete', 'roles:manage', 'users:write');
+  const canCreateRole = can('roles:create', 'roles:manage');
+  const canUpdateRole = can('roles:update', 'roles:manage');
+  const canDeleteRole = can('roles:delete', 'roles:manage');
   const canCreateUser = can('users:create', 'users:manage', 'users:write');
   const canUpdateUser = can('users:update', 'users:manage', 'users:write');
 
@@ -101,8 +102,12 @@ export function RbacPage() {
   // Modals
   const [showCreateRole, setShowCreateRole] = useState(false);
   const [newRoleForm, setNewRoleForm] = useState({ code: '', name: '', description: '' });
+  const [newRolePerms, setNewRolePerms] = useState<Set<string>>(new Set(['dashboard:read']));
+  const [newRoleModFilter, setNewRoleModFilter] = useState('');
   const [showReviewSave, setShowReviewSave] = useState(false);
   const [viewRoleStaffId, setViewRoleStaffId] = useState<string | null>(null);
+  const [deleteRoleTarget, setDeleteRoleTarget] = useState<RoleItem | null>(null);
+  const [confirmCascadeDelete, setConfirmCascadeDelete] = useState(false);
   const [assigningUser, setAssigningUser] = useState<StaffItem | null>(null);
   const [assignForm, setAssignForm] = useState<{
     roleIds: string[];
@@ -152,6 +157,16 @@ export function RbacPage() {
     queryKey: ['rbac-role-staff', viewRoleStaffId],
     queryFn: () => apiRequest<{ role: { id: string; name: string }; staff: Array<{ id: string; full_name: string; email: string; status: string }> }>(`/api/rbac/roles/${viewRoleStaffId}/users`),
     enabled: Boolean(viewRoleStaffId),
+  });
+
+  const { data: deleteTargetStaffData, isLoading: deleteTargetStaffLoading } = useQuery({
+    queryKey: ['rbac-delete-role-staff', deleteRoleTarget?.id],
+    queryFn: () =>
+      apiRequest<{ role: { id: string; name: string; code: string }; staff: Array<{ id: string; full_name: string; email: string; status: string; is_super_admin: number }> }>(
+        `/api/rbac/roles/${deleteRoleTarget!.id}/users`,
+      ),
+    enabled: Boolean(deleteRoleTarget?.id),
+    staleTime: 0,
   });
 
   const roles = rolesData?.roles || [];
@@ -247,14 +262,19 @@ export function RbacPage() {
           code: newRoleForm.code.trim().toUpperCase(),
           name: newRoleForm.name.trim(),
           description: newRoleForm.description.trim(),
-          permissions: ['dashboard:read'],
+          permissions: Array.from(newRolePerms),
         },
       }),
     onSuccess: async (created) => {
       setShowCreateRole(false);
       setNewRoleForm({ code: '', name: '', description: '' });
-      setFeedback({ type: 'success', message: `Role "${created.name}" created. Configure its permissions below.` });
-      await refetchRoles();
+      setNewRolePerms(new Set(['dashboard:read']));
+      setNewRoleModFilter('');
+      setFeedback({
+        type: 'success',
+        message: `Role "${created.name}" created with ${created.grantedCount} assigned permission(s).`,
+      });
+      await Promise.all([refetchRoles(), tab === 'audit' ? refetchAudit() : Promise.resolve()]);
       setSelectedRoleId(created.id);
     },
     onError: (err: Error) => setFeedback({ type: 'error', message: err.message }),
@@ -262,7 +282,7 @@ export function RbacPage() {
 
   const saveRoleMutation = useMutation({
     mutationFn: () =>
-      apiRequest(`/api/rbac/roles/${selectedRole!.id}`, {
+      apiRequest<{ affectedUserCount?: number }>(`/api/rbac/roles/${selectedRole!.id}`, {
         method: 'PUT',
         body: {
           name: roleName.trim(),
@@ -270,9 +290,16 @@ export function RbacPage() {
           permissions: Array.from(draftPerms),
         },
       }),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setShowReviewSave(false);
-      setFeedback({ type: 'success', message: `Saved permissions for "${roleName.trim()}". Access updates apply immediately.` });
+      const count = result?.affectedUserCount ?? selectedRole?.staffCount ?? 0;
+      setFeedback({
+        type: 'success',
+        message:
+          count > 0
+            ? `Saved "${roleName.trim()}". Updated permissions apply immediately to ${count} assigned user(s) without re-login.`
+            : `Saved "${roleName.trim()}". Changes apply immediately whenever users are assigned.`,
+      });
       await Promise.all([refetchRoles(), refreshUser(), tab === 'audit' ? refetchAudit() : Promise.resolve()]);
     },
     onError: (err: Error) => {
@@ -282,13 +309,28 @@ export function RbacPage() {
   });
 
   const deleteRoleMutation = useMutation({
-    mutationFn: (id: string) => apiRequest(`/api/rbac/roles/${id}`, { method: 'DELETE' }),
-    onSuccess: async () => {
-      setFeedback({ type: 'success', message: 'Role deleted successfully.' });
+    mutationFn: (id: string) =>
+      apiRequest<{ ok: boolean; name: string; deletedUserCount: number }>(`/api/rbac/roles/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: async (result) => {
+      setDeleteRoleTarget(null);
+      setConfirmCascadeDelete(false);
+      setFeedback({
+        type: 'success',
+        message:
+          result.deletedUserCount > 0
+            ? `Deleted role "${result.name}" and automatically removed ${result.deletedUserCount} assigned user account(s).`
+            : `Deleted role "${result.name}".`,
+      });
       setSelectedRoleId('');
-      await Promise.all([refetchRoles(), refetchStaff()]);
+      await Promise.all([refetchRoles(), refetchStaff(), tab === 'audit' ? refetchAudit() : Promise.resolve()]);
     },
-    onError: (err: Error) => setFeedback({ type: 'error', message: err.message }),
+    onError: (err: Error) => {
+      setDeleteRoleTarget(null);
+      setConfirmCascadeDelete(false);
+      setFeedback({ type: 'error', message: err.message });
+    },
   });
 
   const assignRolesMutation = useMutation({
@@ -428,7 +470,12 @@ export function RbacPage() {
               {canCreateRole && (
                 <button
                   type="button"
-                  onClick={() => setShowCreateRole(true)}
+                  onClick={() => {
+                    setNewRoleForm({ code: '', name: '', description: '' });
+                    setNewRolePerms(new Set(['dashboard:read']));
+                    setNewRoleModFilter('');
+                    setShowCreateRole(true);
+                  }}
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-blue-700 text-white rounded hover:bg-blue-800"
                 >
                   <Plus className="w-3 h-3" />
@@ -520,9 +567,16 @@ export function RbacPage() {
                       {canDeleteRole && !selectedRole.isSystem && (
                         <button
                           type="button"
-                          disabled={selectedRole.staffCount > 0 || deleteRoleMutation.isPending}
-                          title={selectedRole.staffCount > 0 ? 'Reassign all staff members before deleting this role' : 'Delete role'}
-                          onClick={() => deleteRoleMutation.mutate(selectedRole.id)}
+                          disabled={deleteRoleMutation.isPending}
+                          title={
+                            selectedRole.staffCount > 0
+                              ? `Delete role and its ${selectedRole.staffCount} assigned user(s)`
+                              : 'Delete role'
+                          }
+                          onClick={() => {
+                            setConfirmCascadeDelete(false);
+                            setDeleteRoleTarget(selectedRole);
+                          }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-rose-200 text-rose-700 rounded-md hover:bg-rose-50 disabled:opacity-40"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -892,17 +946,23 @@ export function RbacPage() {
         </div>
       )}
 
-      {/* MODAL: Create New Role */}
+      {/* MODAL: Create New Role with Initial Permissions */}
       {showCreateRole && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Create Custom Role</h3>
+          <div className="bg-white rounded-lg border border-slate-200 max-w-3xl w-full p-5 space-y-4 shadow-xl max-h-[92vh] flex flex-col">
+            <div className="flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Create Custom Role</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Define the role identity and assign its initial module permissions.
+                </p>
+              </div>
               <button type="button" onClick={() => setShowCreateRole(false)}>
                 <X className="w-4 h-4 text-slate-500" />
               </button>
             </div>
-            <div className="space-y-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Role Code (uppercase)</label>
                 <input
@@ -925,35 +985,265 @@ export function RbacPage() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
-                <textarea
-                  rows={2}
+                <input
+                  type="text"
                   value={newRoleForm.description}
                   onChange={(e) => setNewRoleForm({ ...newRoleForm, description: e.target.value })}
-                  placeholder="Describe access scope and duties"
+                  placeholder="Access scope and duties"
                   className="w-full text-xs border border-slate-300 rounded-md px-3 py-2"
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCreateRole(false)}
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-md"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={createRoleMutation.isPending || newRoleForm.code.length < 2 || newRoleForm.name.length < 2}
-                onClick={() => createRoleMutation.mutate()}
-                className="px-3 py-1.5 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50"
-              >
-                Create Role
-              </button>
+
+            <div className="flex flex-col flex-1 min-h-0 border border-slate-200 rounded-md overflow-hidden">
+              <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-800">Assign Initial Permissions</span>
+                  <span className="text-[11px] text-emerald-700 font-semibold tabular-nums">
+                    {newRolePerms.size} selected
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newRoleModFilter}
+                    onChange={(e) => setNewRoleModFilter(e.target.value)}
+                    placeholder="Filter modules..."
+                    className="text-[11px] border border-slate-300 rounded px-2 py-1 w-40 bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allowed = allGranularCodes.filter((code) => user?.isSuperAdmin || can(code));
+                      setNewRolePerms(new Set(allowed));
+                    }}
+                    className="px-2 py-1 text-[11px] font-medium border border-emerald-300 bg-emerald-50 text-emerald-800 rounded hover:bg-emerald-100"
+                  >
+                    Grant All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewRolePerms(new Set())}
+                    className="px-2 py-1 text-[11px] font-medium border border-slate-300 bg-white text-slate-700 rounded hover:bg-slate-50"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="overflow-y-auto divide-y divide-slate-100 max-h-72">
+                {(catalog?.modules || [])
+                  .filter(
+                    (m) =>
+                      !newRoleModFilter ||
+                      m.name.toLowerCase().includes(newRoleModFilter.toLowerCase()) ||
+                      m.code.includes(newRoleModFilter.toLowerCase()),
+                  )
+                  .map((mod) => {
+                    const availActions = (catalog?.actions || []).filter(
+                      (a) => user?.isSuperAdmin || can(`${mod.code}:${a.code}`),
+                    );
+                    const modSelectedCount = availActions.filter((a) =>
+                      newRolePerms.has(`${mod.code}:${a.code}`),
+                    ).length;
+                    const allModChecked = availActions.length > 0 && modSelectedCount === availActions.length;
+                    return (
+                      <div key={mod.code} className="px-3 py-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-semibold text-slate-900">{mod.name}</span>
+                            <span className="ml-2 text-[10px] text-slate-500 tabular-nums">
+                              {modSelectedCount}/{availActions.length}
+                            </span>
+                          </div>
+                          {availActions.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNewRolePerms((prev) => {
+                                  const next = new Set(prev);
+                                  for (const a of availActions) {
+                                    const code = `${mod.code}:${a.code}`;
+                                    if (allModChecked) next.delete(code);
+                                    else next.add(code);
+                                  }
+                                  return next;
+                                })
+                              }
+                              className="text-[10px] font-medium text-blue-700 hover:underline"
+                            >
+                              {allModChecked ? 'Clear module' : 'Select all'}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availActions.map((act) => {
+                            const code = `${mod.code}:${act.code}`;
+                            const checked = newRolePerms.has(code);
+                            return (
+                              <label
+                                key={code}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-medium'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setNewRolePerms((prev) => {
+                                      const next = new Set(prev);
+                                      if (checked) next.delete(code);
+                                      else next.add(code);
+                                      return next;
+                                    })
+                                  }
+                                  className="w-3 h-3 accent-emerald-600"
+                                />
+                                <span>{act.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 shrink-0 pt-1">
+              <span className="text-[11px] text-slate-500">
+                You can refine permissions anytime in the matrix editor.
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateRole(false)}
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded-md hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={createRoleMutation.isPending || newRoleForm.code.length < 2 || newRoleForm.name.length < 2}
+                  onClick={() => createRoleMutation.mutate()}
+                  className="px-4 py-1.5 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50"
+                >
+                  {createRoleMutation.isPending ? 'Creating...' : `Create Role (${newRolePerms.size} perms)`}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* MODAL: Delete Role & Assigned Users Confirmation */}
+      {deleteRoleTarget && (() => {
+        const affectedStaff = deleteTargetStaffData?.staff || [];
+        const includesSelf = affectedStaff.some((st) => st.id === user?.userId);
+        const canConfirmDelete =
+          !deleteTargetStaffLoading &&
+          !includesSelf &&
+          !deleteRoleMutation.isPending &&
+          (affectedStaff.length === 0 || confirmCascadeDelete);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-lg border border-slate-200 max-w-lg w-full p-5 space-y-4 shadow-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="p-2 rounded-md bg-rose-50 text-rose-700 shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Delete Role & Assigned Users?</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Role: <span className="font-semibold text-slate-900">{deleteRoleTarget.name}</span>{' '}
+                      (<span className="font-mono">{deleteRoleTarget.code}</span>)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteRoleTarget(null);
+                    setConfirmCascadeDelete(false);
+                  }}
+                >
+                  <X className="w-4 h-4 text-slate-500" />
+                </button>
+              </div>
+
+              {deleteTargetStaffLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500">Checking assigned users...</div>
+              ) : includesSelf ? (
+                <div className="p-3 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                  You cannot delete this role because your own active account is currently assigned to it. Reassign yourself to another role first.
+                </div>
+              ) : affectedStaff.length === 0 ? (
+                <p className="text-xs text-slate-600">
+                  No staff accounts are currently assigned to this role. Deleting it will permanently remove the role and its permission assignments inside a single database transaction.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-900">
+                    <strong>Warning:</strong> Deleting this role will also <strong>permanently delete {affectedStaff.length} assigned user account(s)</strong>, revoke their active sessions, and remove their branch, warehouse, and department access assignments in a single atomic transaction.
+                  </div>
+                  <div className="border border-slate-200 rounded-md divide-y divide-slate-100 max-h-44 overflow-y-auto">
+                    {affectedStaff.map((st) => (
+                      <div key={st.id} className="px-3 py-2 flex items-center justify-between text-xs">
+                        <div>
+                          <div className="font-semibold text-slate-900">{st.full_name}</div>
+                          <div className="text-[11px] text-slate-500">{st.email}</div>
+                        </div>
+                        <span className="text-[10px] font-medium text-rose-700">Will be deleted</span>
+                      </div>
+                    ))}
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={confirmCascadeDelete}
+                      onChange={(e) => setConfirmCascadeDelete(e.target.checked)}
+                      className="mt-0.5 accent-rose-600"
+                    />
+                    <span>
+                      I understand that deleting <strong>{deleteRoleTarget.name}</strong> will permanently delete{' '}
+                      {affectedStaff.length} assigned user account(s).
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteRoleTarget(null);
+                    setConfirmCascadeDelete(false);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!canConfirmDelete}
+                  onClick={() => deleteRoleMutation.mutate(deleteRoleTarget.id)}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-rose-600 text-white rounded-md hover:bg-rose-700 disabled:opacity-40"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {deleteRoleMutation.isPending
+                    ? 'Deleting...'
+                    : affectedStaff.length > 0
+                      ? `Delete Role & ${affectedStaff.length} User${affectedStaff.length === 1 ? '' : 's'}`
+                      : 'Delete Role'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL: Review Permission Summary Before Saving */}
       {showReviewSave && selectedRole && (
@@ -1092,27 +1382,34 @@ export function RbacPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <div className="text-xs font-semibold text-slate-700 mb-1">Branches</div>
-                <div className="border border-slate-200 rounded p-2 max-h-32 overflow-y-auto space-y-1">
-                  {orgSummary?.branches.map((b) => {
-                    const checked = assignForm.branchIds.includes(b.id);
-                    return (
-                      <label key={b.id} className="flex items-center gap-2 text-xs text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setAssignForm((prev) => ({
-                              ...prev,
-                              branchIds: checked ? prev.branchIds.filter((id) => id !== b.id) : [...prev.branchIds, b.id],
-                            }))
-                          }
-                        />
-                        <span className="truncate">{b.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                <div className="text-xs font-semibold text-slate-700 mb-1">Facility Branch</div>
+                {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+                  <div className="border border-slate-200 rounded p-2 max-h-32 overflow-y-auto space-y-1">
+                    {orgSummary.branches.map((b) => {
+                      const checked = assignForm.branchIds.includes(b.id);
+                      return (
+                        <label key={b.id} className="flex items-center gap-2 text-xs text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setAssignForm((prev) => ({
+                                ...prev,
+                                branchIds: checked ? prev.branchIds.filter((id) => id !== b.id) : [...prev.branchIds, b.id],
+                              }))
+                            }
+                          />
+                          <span className="truncate">{b.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded p-2 text-xs text-slate-700 bg-slate-50 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="font-medium truncate">{orgSummary?.branches[0]?.name || 'Mekelle Main Branch'} (Assigned)</span>
+                  </div>
+                )}
               </div>
               <div>
                 <div className="text-xs font-semibold text-slate-700 mb-1">Warehouses</div>

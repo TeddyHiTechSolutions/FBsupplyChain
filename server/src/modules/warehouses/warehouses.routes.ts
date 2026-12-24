@@ -7,7 +7,7 @@ import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermissi
 const router = Router();
 router.use(requireAuth);
 
-router.get('/', (req, res) => {
+router.get('/', requirePermission('warehouses:read', 'inventory:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const warehouses = queryAll(
     `SELECT w.*, b.name AS branch_name, b.code AS branch_code,
@@ -20,14 +20,15 @@ router.get('/', (req, res) => {
     [orgId],
   ).filter((w: Record<string, unknown>) => req.auth!.isSuperAdmin || req.auth!.allowedWarehouseIds.includes(String(w.id)));
 
+  const allowedIds = new Set(warehouses.map((w: Record<string, unknown>) => String(w.id)));
   const zones = queryAll(
     `SELECT z.*, w.name AS warehouse_name FROM warehouse_zones z JOIN warehouses w ON w.id = z.warehouse_id WHERE w.organization_id = ?`,
     [orgId],
-  );
+  ).filter((z: Record<string, unknown>) => req.auth!.isSuperAdmin || allowedIds.has(String(z.warehouse_id)));
   const locations = queryAll(
     `SELECT l.*, z.name AS zone_name FROM warehouse_locations l JOIN warehouse_zones z ON z.id = l.zone_id JOIN warehouses w ON w.id = l.warehouse_id WHERE w.organization_id = ?`,
     [orgId],
-  );
+  ).filter((l: Record<string, unknown>) => req.auth!.isSuperAdmin || allowedIds.has(String(l.warehouse_id)));
 
   res.json({ warehouses, zones, locations });
 });

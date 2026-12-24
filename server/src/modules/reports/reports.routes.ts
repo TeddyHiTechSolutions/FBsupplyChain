@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { queryAll, queryOne } from '../../database/db.ts';
-import { assertBranchAccess, assertWarehouseAccess, requireAuth } from '../../middleware/auth.ts';
+import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 
 const router = Router();
 router.use(requireAuth);
 
-router.get('/dashboard', (req, res, next) => {
+router.get('/dashboard', requirePermission('dashboard:read', 'reports:read'), (req, res, next) => {
   try {
     const orgId = req.auth!.organizationId;
     const branchId = String(req.query.branchId || '').trim();
@@ -14,39 +14,100 @@ router.get('/dashboard', (req, res, next) => {
     if (branchId) assertBranchAccess(req.auth!, branchId);
     if (warehouseId) assertWarehouseAccess(req.auth!, warehouseId);
 
-    const whFilter = warehouseId ? ` AND sb.warehouse_id = '${warehouseId.replace(/'/g, '')}'` : '';
-    const brFilter = branchId ? ` AND branch_id = '${branchId.replace(/'/g, '')}'` : '';
+    const allowedBranches = req.auth!.isSuperAdmin
+      ? null
+      : req.auth!.allowedBranchIds.length > 0
+        ? req.auth!.allowedBranchIds
+        : ['__NONE__'];
+    const allowedWarehouses = req.auth!.isSuperAdmin
+      ? null
+      : req.auth!.allowedWarehouseIds.length > 0
+        ? req.auth!.allowedWarehouseIds
+        : ['__NONE__'];
+
+    const sbConds = ['sb.organization_id = ?'];
+    const sbParams: string[] = [orgId];
+    if (branchId) {
+      sbConds.push('sb.branch_id = ?');
+      sbParams.push(branchId);
+    } else if (allowedBranches) {
+      sbConds.push(`sb.branch_id IN (${allowedBranches.map(() => '?').join(',')})`);
+      sbParams.push(...allowedBranches);
+    }
+    if (warehouseId) {
+      sbConds.push('sb.warehouse_id = ?');
+      sbParams.push(warehouseId);
+    } else if (allowedWarehouses) {
+      sbConds.push(`sb.warehouse_id IN (${allowedWarehouses.map(() => '?').join(',')})`);
+      sbParams.push(...allowedWarehouses);
+    }
+
+    const pbConds = [`pb.organization_id = ?`, `pb.qty_on_hand > 0`, `pb.expiry_date IS NOT NULL`];
+    const pbParams: string[] = [orgId];
+    if (branchId) {
+      pbConds.push('pb.branch_id = ?');
+      pbParams.push(branchId);
+    } else if (allowedBranches) {
+      pbConds.push(`pb.branch_id IN (${allowedBranches.map(() => '?').join(',')})`);
+      pbParams.push(...allowedBranches);
+    }
+    if (warehouseId) {
+      pbConds.push('pb.warehouse_id = ?');
+      pbParams.push(warehouseId);
+    } else if (allowedWarehouses) {
+      pbConds.push(`pb.warehouse_id IN (${allowedWarehouses.map(() => '?').join(',')})`);
+      pbParams.push(...allowedWarehouses);
+    }
+
+    const brConds = ['organization_id = ?'];
+    const brParams: string[] = [orgId];
+    if (branchId) {
+      brConds.push('branch_id = ?');
+      brParams.push(branchId);
+    } else if (allowedBranches) {
+      brConds.push(`branch_id IN (${allowedBranches.map(() => '?').join(',')})`);
+      brParams.push(...allowedBranches);
+    }
 
     const kpis = {
       inventoryValuation:
         queryOne<{ val: number }>(
-          `SELECT COALESCE(SUM(sb.qty_on_hand * sb.avg_unit_cost), 0) AS val FROM stock_balances sb WHERE sb.organization_id = ? ${branchId ? 'AND sb.branch_id = ?' : ''} ${warehouseId ? 'AND sb.warehouse_id = ?' : ''}`,
-          [orgId, ...(branchId ? [branchId] : []), ...(warehouseId ? [warehouseId] : [])],
+          `SELECT COALESCE(SUM(sb.qty_on_hand * sb.avg_unit_cost), 0) AS val FROM stock_balances sb WHERE ${sbConds.join(' AND ')}`,
+          sbParams,
         )?.val ?? 0,
-      activeBranches: queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM branches WHERE organization_id = ? AND status = 'ACTIVE'`, [orgId])?.cnt ?? 0,
-      activeWarehouses: queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM warehouses WHERE organization_id = ? AND status = 'ACTIVE'`, [orgId])?.cnt ?? 0,
-      totalProducts: queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM products WHERE organization_id = ? AND status = 'ACTIVE'`, [orgId])?.cnt ?? 0,
+      activeBranches:
+        queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM branches WHERE organization_id = ? AND status = 'ACTIVE' ${allowedBranches ? `AND id IN (${allowedBranches.map(() => '?').join(',')})` : ''}`,
+          allowedBranches ? [orgId, ...allowedBranches] : [orgId],
+        )?.cnt ?? 0,
+      activeWarehouses:
+        queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM warehouses WHERE organization_id = ? AND status = 'ACTIVE' ${allowedWarehouses ? `AND id IN (${allowedWarehouses.map(() => '?').join(',')})` : ''}`,
+          allowedWarehouses ? [orgId, ...allowedWarehouses] : [orgId],
+        )?.cnt ?? 0,
+      totalProducts:
+        queryOne<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM products WHERE organization_id = ? AND status = 'ACTIVE'`, [orgId])?.cnt ?? 0,
       lowStockCount:
         queryOne<{ cnt: number }>(
           `SELECT COUNT(*) AS cnt FROM stock_balances sb JOIN products p ON p.id = sb.product_id
-           WHERE sb.organization_id = ? AND sb.qty_on_hand <= COALESCE(sb.reorder_level, p.reorder_level) ${whFilter ? '' : ''}`,
-          [orgId],
+           WHERE ${sbConds.join(' AND ')} AND sb.qty_on_hand <= COALESCE(sb.reorder_level, p.reorder_level)`,
+          sbParams,
         )?.cnt ?? 0,
       expiringSoonCount:
         queryOne<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM product_batches
-           WHERE organization_id = ? AND qty_on_hand > 0 AND expiry_date IS NOT NULL AND expiry_date <= date('now', '+90 days')`,
-          [orgId],
+          `SELECT COUNT(*) AS cnt FROM product_batches pb
+           WHERE ${pbConds.join(' AND ')} AND pb.expiry_date <= date('now', '+90 days')`,
+          pbParams,
         )?.cnt ?? 0,
       pendingRequisitions:
         queryOne<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM purchase_requisitions WHERE organization_id = ? AND status NOT IN ('CONVERTED_TO_PO', 'REJECTED')`,
-          [orgId],
+          `SELECT COUNT(*) AS cnt FROM purchase_requisitions WHERE ${brConds.join(' AND ')} AND status NOT IN ('CONVERTED_TO_PO', 'REJECTED')`,
+          brParams,
         )?.cnt ?? 0,
       openPurchaseOrders:
         queryOne<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM purchase_orders WHERE organization_id = ? AND status IN ('PENDING_APPROVAL', 'ISSUED', 'PARTIALLY_RECEIVED')`,
-          [orgId],
+          `SELECT COUNT(*) AS cnt FROM purchase_orders WHERE ${brConds.join(' AND ')} AND status IN ('PENDING_APPROVAL', 'ISSUED', 'PARTIALLY_RECEIVED')`,
+          brParams,
         )?.cnt ?? 0,
       inTransitTransfers:
         queryOne<{ cnt: number }>(
@@ -55,18 +116,18 @@ router.get('/dashboard', (req, res, next) => {
         )?.cnt ?? 0,
       pharmacySalesTotal:
         queryOne<{ val: number }>(
-          `SELECT COALESCE(SUM(total_amount), 0) AS val FROM pharmacy_sales WHERE organization_id = ? AND status = 'COMPLETED'`,
-          [orgId],
+          `SELECT COALESCE(SUM(total_amount), 0) AS val FROM pharmacy_sales WHERE ${brConds.join(' AND ')} AND status = 'COMPLETED'`,
+          brParams,
         )?.val ?? 0,
       opticalSalesTotal:
         queryOne<{ val: number }>(
-          `SELECT COALESCE(SUM(total_amount), 0) AS val FROM optical_orders WHERE organization_id = ?`,
-          [orgId],
+          `SELECT COALESCE(SUM(total_amount), 0) AS val FROM optical_orders WHERE ${brConds.join(' AND ')}`,
+          brParams,
         )?.val ?? 0,
       activeWorkshopJobs:
         queryOne<{ cnt: number }>(
-          `SELECT COUNT(*) AS cnt FROM workshop_jobs WHERE organization_id = ? AND stage != 'DELIVERED'`,
-          [orgId],
+          `SELECT COUNT(*) AS cnt FROM workshop_jobs WHERE ${brConds.join(' AND ')} AND stage != 'DELIVERED'`,
+          brParams,
         )?.cnt ?? 0,
       supplierPayables:
         queryOne<{ val: number }>(
@@ -82,9 +143,9 @@ router.get('/dashboard', (req, res, next) => {
        JOIN products p ON p.id = sb.product_id
        JOIN warehouses w ON w.id = sb.warehouse_id
        JOIN branches b ON b.id = sb.branch_id
-       WHERE sb.organization_id = ? AND sb.qty_on_hand <= COALESCE(sb.reorder_level, p.reorder_level)
+       WHERE ${sbConds.join(' AND ')} AND sb.qty_on_hand <= COALESCE(sb.reorder_level, p.reorder_level)
        ORDER BY sb.qty_on_hand ASC LIMIT 12`,
-      [orgId],
+      sbParams,
     );
 
     const expiringBatches = queryAll(
@@ -92,9 +153,9 @@ router.get('/dashboard', (req, res, next) => {
        FROM product_batches pb
        JOIN products p ON p.id = pb.product_id
        JOIN warehouses w ON w.id = pb.warehouse_id
-       WHERE pb.organization_id = ? AND pb.qty_on_hand > 0 AND pb.expiry_date IS NOT NULL AND pb.expiry_date <= date('now', '+180 days')
+       WHERE ${pbConds.join(' AND ')} AND pb.expiry_date <= date('now', '+180 days')
        ORDER BY pb.expiry_date ASC LIMIT 12`,
-      [orgId],
+      pbParams,
     );
 
     const branchBreakdown = queryAll(
@@ -103,20 +164,30 @@ router.get('/dashboard', (req, res, next) => {
               COALESCE((SELECT SUM(ps.total_amount) FROM pharmacy_sales ps WHERE ps.branch_id = b.id AND ps.status = 'COMPLETED'), 0) AS pharmacy_sales,
               COALESCE((SELECT SUM(oo.total_amount) FROM optical_orders oo WHERE oo.branch_id = b.id), 0) AS optical_sales
        FROM branches b
-       WHERE b.organization_id = ?
+       WHERE b.organization_id = ? ${allowedBranches ? `AND b.id IN (${allowedBranches.map(() => '?').join(',')})` : ''}
        ORDER BY b.is_head_office DESC, b.name`,
-      [orgId],
+      allowedBranches ? [orgId, ...allowedBranches] : [orgId],
     );
 
-    void brFilter;
     res.json({ kpis, lowStockItems, expiringBatches, branchBreakdown });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/analytics', (req, res) => {
+router.get('/analytics', requirePermission('reports:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
+  const allowedWarehouses = req.auth!.isSuperAdmin
+    ? null
+    : req.auth!.allowedWarehouseIds.length > 0
+      ? req.auth!.allowedWarehouseIds
+      : ['__NONE__'];
+  const allowedBranches = req.auth!.isSuperAdmin
+    ? null
+    : req.auth!.allowedBranchIds.length > 0
+      ? req.auth!.allowedBranchIds
+      : ['__NONE__'];
+
   const stockValuationByWarehouse = queryAll(
     `SELECT w.code, w.name AS warehouse_name, w.warehouse_type, b.name AS branch_name,
             COUNT(sb.id) AS sku_count,
@@ -125,10 +196,10 @@ router.get('/analytics', (req, res) => {
      FROM warehouses w
      JOIN branches b ON b.id = w.branch_id
      LEFT JOIN stock_balances sb ON sb.warehouse_id = w.id
-     WHERE w.organization_id = ?
+     WHERE w.organization_id = ? ${allowedWarehouses ? `AND w.id IN (${allowedWarehouses.map(() => '?').join(',')})` : ''}
      GROUP BY w.id
      ORDER BY total_value DESC`,
-    [orgId],
+    allowedWarehouses ? [orgId, ...allowedWarehouses] : [orgId],
   );
 
   const supplierSpend = queryAll(
@@ -136,11 +207,11 @@ router.get('/analytics', (req, res) => {
             COUNT(po.id) AS po_count,
             COALESCE(SUM(po.total_amount), 0) AS total_spend
      FROM suppliers s
-     LEFT JOIN purchase_orders po ON po.supplier_id = s.id
+     LEFT JOIN purchase_orders po ON po.supplier_id = s.id ${allowedBranches ? `AND po.branch_id IN (${allowedBranches.map(() => '?').join(',')})` : ''}
      WHERE s.organization_id = ?
      GROUP BY s.id
      ORDER BY total_spend DESC`,
-    [orgId],
+    allowedBranches ? [...allowedBranches, orgId] : [orgId],
   );
 
   const workshopPerformance = queryAll(
@@ -151,9 +222,9 @@ router.get('/analytics', (req, res) => {
             SUM(rework_count) AS total_rework,
             COALESCE(SUM(production_cost), 0) AS total_cost
      FROM workshop_jobs
-     WHERE organization_id = ?
+     WHERE organization_id = ? ${allowedBranches ? `AND branch_id IN (${allowedBranches.map(() => '?').join(',')})` : ''}
      GROUP BY technician_name`,
-    [orgId],
+    allowedBranches ? [orgId, ...allowedBranches] : [orgId],
   );
 
   res.json({ stockValuationByWarehouse, supplierSpend, workshopPerformance });

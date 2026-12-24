@@ -99,21 +99,32 @@ export function TransfersPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">Inter-Branch & Inter-Warehouse Transfers</h1>
+        <h1 className="text-xl font-bold text-slate-900">Inter-Warehouse Transfers & Store Movements</h1>
         <p className="text-xs text-slate-600 mt-0.5">
-          Manage stock transfer requests, approval authorization, FEFO dispatch, in-transit tracking, and destination receiving
+          Manage stock movements between Mekelle Main Branch clinical stores and central warehouses with FEFO dispatch and receiving verification
         </p>
       </div>
 
       {msg && <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-900">{msg}</div>}
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          createTrf.mutate();
-        }}
-        className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-      >
+      {(orgSummary?.warehouses.length ?? 0) <= 1 ? (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-xs text-blue-950 space-y-1">
+          <div className="font-semibold">Single Central Main Store Configuration Active</div>
+          <p className="text-blue-900/90">
+            Fitsum Birhan currently operates with one primary store ({orgSummary?.warehouses[0]?.name || 'Central Main Store'}).
+            All departments obtain stock by submitting a <span className="font-semibold">Stock Item Request Form</span> through the{' '}
+            <span className="font-semibold">Department Portal</span>. When additional stores are added later, inter-store transfers
+            will automatically appear here.
+          </p>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createTrf.mutate();
+          }}
+          className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+        >
         <div>
           <label className="block text-xs font-medium text-slate-700 mb-1">From Warehouse</label>
           <select
@@ -182,6 +193,7 @@ export function TransfersPage() {
           Request Transfer
         </button>
       </form>
+      )}
 
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -206,7 +218,7 @@ export function TransfersPage() {
                         {t.from_warehouse_name} → {t.to_warehouse_name}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {t.from_branch_name} → {t.to_branch_name}
+                        {t.from_branch_name === t.to_branch_name ? t.from_branch_name : `${t.from_branch_name} → ${t.to_branch_name}`}
                       </div>
                     </td>
                     <td className="px-4 py-2.5 text-slate-700">

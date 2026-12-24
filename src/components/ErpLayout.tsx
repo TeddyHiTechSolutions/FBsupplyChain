@@ -1,23 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard,
-  Building2,
-  Package,
   Warehouse,
-  Boxes,
-  ShoppingCart,
-  ArrowLeftRight,
-  Stethoscope,
-  Pill,
-  Glasses,
-  Wrench,
-  Landmark,
-  CheckSquare,
-  BarChart3,
-  ShieldCheck,
-  Settings,
-  KeyRound,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,31 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-
-const NAV_ITEMS: Array<{
-  to: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  permissions?: string[];
-}> = [
-  { to: '/', label: 'Executive Dashboard', icon: LayoutDashboard, permissions: ['dashboard:read', 'org:read'] },
-  { to: '/organization', label: 'Org & Branches', icon: Building2, permissions: ['system_config:read', 'org:read'] },
-  { to: '/products', label: 'Product Master', icon: Package, permissions: ['products:read', 'inventory:read'] },
-  { to: '/warehouses', label: 'Warehouses & Bins', icon: Warehouse, permissions: ['warehouses:read', 'inventory:read'] },
-  { to: '/inventory', label: 'Inventory Ledger', icon: Boxes, permissions: ['inventory:read'] },
-  { to: '/procurement', label: 'Procurement & GRN', icon: ShoppingCart, permissions: ['procurement:read', 'suppliers:read'] },
-  { to: '/transfers', label: 'Stock Transfers', icon: ArrowLeftRight, permissions: ['transfers:read', 'warehouses:read', 'inventory:read'] },
-  { to: '/departments', label: 'Dept Inventory', icon: Stethoscope, permissions: ['departments:read', 'inventory:read'] },
-  { to: '/pharmacy', label: 'Eye Pharmacy POS', icon: Pill, permissions: ['pharmacy:read', 'sales_pos:read'] },
-  { to: '/optical', label: 'Optical Shop & POS', icon: Glasses, permissions: ['optical:read', 'sales_pos:read'] },
-  { to: '/workshop', label: 'Optical Workshop & QC', icon: Wrench, permissions: ['workshop:read'] },
-  { to: '/finance', label: 'Finance & GL', icon: Landmark, permissions: ['finance:read'] },
-  { to: '/approvals', label: 'Approval Engine', icon: CheckSquare, permissions: ['approvals:act', 'system_config:read', 'dashboard:read'] },
-  { to: '/reports', label: 'Reports & Analytics', icon: BarChart3, permissions: ['reports:read'] },
-  { to: '/company-settings', label: 'App Settings', icon: Settings, permissions: ['company_settings:read', 'company_settings:update', 'company_settings:manage', 'org:write', 'products:write'] },
-  { to: '/rbac', label: 'Roles & Permissions', icon: KeyRound, permissions: ['roles:read', 'roles:manage', 'users:read', 'users:manage'] },
-  { to: '/security', label: 'Users & Audit Trail', icon: ShieldCheck, permissions: ['users:read', 'roles:read', 'org:read'] },
-];
+import { NAV_ITEMS } from '../config/navigation';
 
 export function ErpLayout({ children }: { children: React.ReactNode }) {
   const {
@@ -243,34 +203,58 @@ export function ErpLayout({ children }: { children: React.ReactNode }) {
             <span className="font-semibold text-slate-900 truncate">{currentNav.label}</span>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0">
-            <select
-              aria-label="Select Branch"
-              value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="w-full sm:w-auto sm:max-w-[190px] min-h-[38px] sm:min-h-0 text-xs bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 truncate"
-            >
-              <option value="">All Branches ({orgSummary?.branches.length || 0})</option>
-              {orgSummary?.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.code} · {b.name}
-                </option>
-              ))}
-            </select>
+          <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0 justify-end">
+            {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+              <select
+                aria-label="Select Branch"
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="w-full sm:w-auto sm:max-w-[190px] min-h-[38px] sm:min-h-0 text-xs bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 truncate"
+              >
+                <option value="">All Branches ({orgSummary.branches.length})</option>
+                {orgSummary.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-md text-xs font-medium text-slate-800 shrink-0"
+                title="Facility: Mekelle Main Branch"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[180px] sm:max-w-none">
+                  {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+                </span>
+              </div>
+            )}
 
-            <select
-              aria-label="Select Warehouse"
-              value={selectedWarehouseId}
-              onChange={(e) => setSelectedWarehouseId(e.target.value)}
-              className="w-full sm:w-auto sm:max-w-[190px] min-h-[38px] sm:min-h-0 text-xs bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 truncate"
-            >
-              <option value="">All Warehouses ({filteredWarehouses.length})</option>
-              {filteredWarehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} · {w.name}
-                </option>
-              ))}
-            </select>
+            {filteredWarehouses.length > 1 ? (
+              <select
+                aria-label="Select Warehouse"
+                value={selectedWarehouseId}
+                onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                className="w-full sm:w-auto sm:max-w-[190px] min-h-[38px] sm:min-h-0 text-xs bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 truncate"
+              >
+                <option value="">All Warehouses ({filteredWarehouses.length})</option>
+                {filteredWarehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-md text-xs font-medium text-blue-900 shrink-0"
+                title="Primary Store: Central Main Store"
+              >
+                <Warehouse className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[160px] sm:max-w-none">
+                  {filteredWarehouses[0]?.name || 'Central Main Store'}
+                </span>
+              </div>
+            )}
           </div>
         </header>
 

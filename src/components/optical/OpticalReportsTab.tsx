@@ -74,12 +74,9 @@ export function OpticalReportsTab({ onPrintDoc }: { onPrintDoc: (doc: PrintableD
   const [dateTo, setDateTo] = useState('');
 
   const opticalWarehouses = useMemo(() => {
-    const all = orgSummary?.warehouses || [];
-    return all.filter(
-      (w) =>
-        (w.warehouse_type === 'OPTICAL_SHOP' || w.code === 'WE-PHM') &&
-        (!branchId || w.branch_id === branchId),
-    );
+    const all = (orgSummary?.warehouses || []).filter((w) => !branchId || w.branch_id === branchId);
+    const shops = all.filter((w) => w.warehouse_type === 'OPTICAL_SHOP' || w.code === 'WE-PHM');
+    return shops.length > 0 ? shops : all;
   }, [orgSummary, branchId]);
 
   const reportQs = new URLSearchParams();
@@ -228,20 +225,26 @@ export function OpticalReportsTab({ onPrintDoc }: { onPrintDoc: (doc: PrintableD
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-2.5 text-xs">
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Branch</label>
-              <select
-                value={branchId}
-                onChange={(e) => {
-                  setBranchId(e.target.value);
-                  setWarehouseId('');
-                }}
-                className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">All Branches</option>
-                {orgSummary?.branches.map((b) => (
-                  <option key={b.id} value={b.id}>{b.code} · {b.name}</option>
-                ))}
-              </select>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Facility Branch</label>
+              {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+                <select
+                  value={branchId}
+                  onChange={(e) => {
+                    setBranchId(e.target.value);
+                    setWarehouseId('');
+                  }}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                >
+                  <option value="">All Branches</option>
+                  {orgSummary.branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.code} · {b.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className="px-2.5 py-1.5 border border-slate-200 rounded bg-slate-50 text-slate-800 text-xs font-medium truncate">
+                  {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">Optical Shop</label>

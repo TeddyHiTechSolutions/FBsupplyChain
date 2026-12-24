@@ -5,7 +5,7 @@ import { queryAll, queryOne } from '../database/db.ts';
 import { AppError } from './errorHandler.ts';
 import { recordAudit } from './audit.ts';
 
-import { hasPermissionMatch } from '../modules/rbac/permissions.ts';
+import { hasPermissionMatch, ORG_WIDE_DEPARTMENT_OVERSIGHT_PERMS } from '../modules/rbac/permissions.ts';
 
 export interface AuthContext {
   userId: string;
@@ -85,17 +85,21 @@ export function loadUserAuthContext(userId: string): AuthContext | null {
     permSet.add('*');
   } else {
     for (const r of allRoles) {
-      try {
-        const parsed = JSON.parse(r.permissions_json) as string[];
-        for (const p of parsed) permSet.add(p);
-      } catch {
-        // ignore malformed role JSON
-      }
       const normPerms = queryAll<{ permission_code: string }>(
         `SELECT permission_code FROM role_permissions WHERE role_id = ?`,
         [r.id],
       );
-      for (const np of normPerms) permSet.add(np.permission_code);
+      if (normPerms.length > 0) {
+        for (const np of normPerms) permSet.add(np.permission_code);
+      } else {
+        // Fallback only for roles not yet populated in role_permissions
+        try {
+          const parsed = JSON.parse(r.permissions_json) as string[];
+          for (const p of parsed) permSet.add(p);
+        } catch {
+          // ignore malformed role JSON
+        }
+      }
     }
   }
   const permissions = Array.from(permSet);
@@ -123,15 +127,6 @@ export function loadUserAuthContext(userId: string): AuthContext | null {
     ).map((w) => w.warehouse_id);
   }
 
-  const CENTRAL_OVERSIGHT_ROLES = new Set([
-    'SUPER_ADMIN',
-    'BRANCH_MANAGER',
-    'SUPPLY_CHAIN_MGR',
-    'STORE_MANAGER',
-    'FINANCE_MANAGER',
-  ]);
-  const CENTRAL_OVERSIGHT_PERMS = ['approvals:act', 'finance:read', 'finance:write', 'warehouses:manage'];
-
   let allowedDepartmentIds: string[];
   let hasOrgWideDepartmentAccess = false;
 
@@ -150,14 +145,17 @@ export function loadUserAuthContext(userId: string): AuthContext | null {
       [user.id, user.organization_id],
     );
 
-    if (explicitDeptRows.length > 0) {
+    const hasExplicitOrgWideOversight = hasPermissionMatch(permissions, 'departments:manage');
+
+    if (explicitDeptRows.length > 0 && !hasExplicitOrgWideOversight) {
       // Explicit department assignments strictly confine the user to those departments only.
       allowedDepartmentIds = explicitDeptRows.map((d) => d.department_id);
       hasOrgWideDepartmentAccess = false;
     } else {
-      const isCentralRole = roleCodes.some((rc) => CENTRAL_OVERSIGHT_ROLES.has(rc));
-      const hasCentralPerm = CENTRAL_OVERSIGHT_PERMS.some((p) => hasPermissionMatch(permissions, p));
-      if (isCentralRole || hasCentralPerm) {
+      const hasCentralPerm = ORG_WIDE_DEPARTMENT_OVERSIGHT_PERMS.some((p) =>
+        hasPermissionMatch(permissions, p),
+      );
+      if (hasCentralPerm) {
         hasOrgWideDepartmentAccess = true;
         allowedDepartmentIds = allowedBranchIds.length
           ? queryAll<{ id: string }>(

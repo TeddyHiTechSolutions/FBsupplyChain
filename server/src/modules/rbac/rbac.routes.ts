@@ -11,6 +11,7 @@ import {
   ALL_GRANULAR_PERMISSION_CODES,
   buildCanonicalPermissions,
   expandLegacyToGranular,
+  hasPermissionMatch,
   RBAC_ACTIONS,
   RBAC_MODULES,
 } from './permissions.ts';
@@ -44,8 +45,38 @@ function getUserAssignedRoleIds(userId: string, fallbackRoleCode: string, orgId:
   return primary ? [primary.id] : [];
 }
 
-// 1. Canonical Permission Catalog (17 Modules x 12 Actions)
-router.get('/catalog', requirePermission('roles:read', 'users:read', 'org:read'), (_req, res) => {
+function assertNoPermissionEscalation(auth: NonNullable<Express.Request['auth']>, requestedPerms: string[]): void {
+  if (auth.isSuperAdmin || auth.permissions.includes('*')) return;
+  const disallowed = requestedPerms.filter((perm) => !hasPermissionMatch(auth.permissions, perm));
+  if (disallowed.length > 0) {
+    throw new AppError(
+      403,
+      `You cannot grant permissions you do not hold: ${disallowed.slice(0, 5).join(', ')}`,
+      'PRIVILEGE_ESCALATION_BLOCKED',
+    );
+  }
+}
+
+function findAssignedUsersForRole(orgId: string, roleId: string, roleCode: string) {
+  return queryAll<{
+    id: string;
+    email: string;
+    full_name: string;
+    role_code: string;
+    is_super_admin: number;
+    status: string;
+  }>(
+    `SELECT DISTINCT u.id, u.email, u.full_name, u.role_code, u.is_super_admin, u.status
+     FROM users u
+     LEFT JOIN user_roles ur ON ur.user_id = u.id
+     WHERE u.organization_id = ? AND (ur.role_id = ? OR u.role_code = ?)
+     ORDER BY u.full_name ASC`,
+    [orgId, roleId, roleCode],
+  );
+}
+
+// 1. Canonical Permission Catalog (20 Modules x 13 Actions)
+router.get('/catalog', requirePermission('roles:read', 'users:read'), (_req, res) => {
   seedPermissionsCatalog();
   const permissions = buildCanonicalPermissions();
   res.json({
@@ -57,7 +88,7 @@ router.get('/catalog', requirePermission('roles:read', 'users:read', 'org:read')
 });
 
 // 2. Database Connection Diagnostics (safe metadata only — never returns secrets)
-router.get('/db-status', requirePermission('system_config:read', 'roles:read', 'org:read'), async (_req, res) => {
+router.get('/db-status', requirePermission('system_config:read', 'roles:read'), async (_req, res) => {
   const status = await testMysqlConnection();
   res.json({
     activeEngine: status.connected ? 'SQLITE_WAL + MYSQL_POOL_CONNECTED' : 'SQLITE_WAL',
@@ -66,7 +97,7 @@ router.get('/db-status', requirePermission('system_config:read', 'roles:read', '
 });
 
 // 3. List all roles in current tenant with permission arrays & assigned staff counts
-router.get('/roles', requirePermission('roles:read', 'users:read', 'org:read'), (req, res) => {
+router.get('/roles', requirePermission('roles:read', 'users:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   seedPermissionsCatalog();
 
@@ -126,12 +157,12 @@ const createRoleSchema = z.object({
   permissions: z.array(z.string().trim()).default([]),
 });
 
-router.post('/roles', requirePermission('roles:create', 'roles:manage', 'users:write'), (req, res, next) => {
+router.post('/roles', requirePermission('roles:create', 'roles:manage'), (req, res, next) => {
   try {
     const body = createRoleSchema.parse(req.body);
     const orgId = req.auth!.organizationId;
     const exists = queryOne<{ id: string }>(
-      `SELECT id FROM roles WHERE organization_id = ? AND code = ?`,
+      `SELECT id FROM roles WHERE organization_id = ? AND UPPER(code) = UPPER(?)`,
       [orgId, body.code],
     );
     if (exists) {
@@ -140,6 +171,7 @@ router.post('/roles', requirePermission('roles:create', 'roles:manage', 'users:w
 
     const validSet = new Set(ALL_GRANULAR_PERMISSION_CODES);
     const cleanedPerms = Array.from(new Set(body.permissions.filter((p) => validSet.has(p))));
+    assertNoPermissionEscalation(req.auth!, cleanedPerms);
     const id = newId('role');
     const now = nowIso();
 
@@ -189,7 +221,7 @@ const updateRoleSchema = z.object({
   permissions: z.array(z.string().trim()),
 });
 
-router.put('/roles/:id', requirePermission('roles:update', 'roles:manage', 'users:write'), (req, res, next) => {
+router.put('/roles/:id', requirePermission('roles:update', 'roles:manage'), (req, res, next) => {
   try {
     const roleId = String(req.params.id);
     const body = updateRoleSchema.parse(req.body);
@@ -212,6 +244,8 @@ router.put('/roles/:id', requirePermission('roles:update', 'roles:manage', 'user
 
     const added = nextPerms.filter((p) => !oldPerms.has(p));
     const removed = Array.from(oldPerms).filter((p) => !nextSet.has(p) && allowedSet.has(p));
+    assertNoPermissionEscalation(req.auth!, added);
+    const affectedUsers = findAssignedUsersForRole(orgId, existing.id, existing.code);
     const now = nowIso();
 
     withTransaction(() => {
@@ -237,6 +271,7 @@ router.put('/roles/:id', requirePermission('roles:update', 'roles:manage', 'user
           code: existing.code,
           name: body.name,
           totalGranted: nextPerms.length,
+          affectedUserCount: affectedUsers.length,
           addedCount: added.length,
           removedCount: removed.length,
           addedSample: added.slice(0, 15),
@@ -252,6 +287,7 @@ router.put('/roles/:id', requirePermission('roles:update', 'roles:manage', 'user
       name: body.name,
       description: body.description ?? '',
       permissions: nextPerms,
+      affectedUserCount: affectedUsers.length,
       addedCount: added.length,
       removedCount: removed.length,
     });
@@ -260,8 +296,8 @@ router.put('/roles/:id', requirePermission('roles:update', 'roles:manage', 'user
   }
 });
 
-// 6. Delete role (protected: blocks system-critical roles and roles assigned to users)
-router.delete('/roles/:id', requirePermission('roles:delete', 'roles:manage', 'users:write'), (req, res, next) => {
+// 6. Delete role (protected: blocks system-critical roles, self-delete, and last admin; atomically deletes all assigned users & cleans up linked records)
+router.delete('/roles/:id', requirePermission('roles:delete', 'roles:manage'), (req, res, next) => {
   try {
     const roleId = String(req.params.id);
     const orgId = req.auth!.organizationId;
@@ -275,36 +311,102 @@ router.delete('/roles/:id', requirePermission('roles:delete', 'roles:manage', 'u
       throw new AppError(400, `System-critical role "${role.name}" cannot be deleted`, 'SYSTEM_ROLE_PROTECTED');
     }
 
-    const assignedRow = queryOne<{ cnt: number }>(
-      `SELECT COUNT(DISTINCT u.id) AS cnt
-       FROM users u
-       LEFT JOIN user_roles ur ON ur.user_id = u.id
-       WHERE u.organization_id = ? AND (ur.role_id = ? OR u.role_code = ?)`,
-      [orgId, role.id, role.code],
-    );
-    if ((assignedRow?.cnt ?? 0) > 0) {
-      throw new AppError(
-        409,
-        `Cannot delete "${role.name}" because ${assignedRow!.cnt} staff member(s) are assigned to it. Reassign those users first.`,
-        'ROLE_IN_USE',
-      );
-    }
+    let deletedUsers: Array<{ id: string; email: string; fullName: string }> = [];
 
     withTransaction(() => {
+      const assignedUsers = findAssignedUsersForRole(orgId, role.id, role.code);
+
+      if (assignedUsers.some((u) => u.id === req.auth!.userId)) {
+        throw new AppError(
+          400,
+          `Cannot delete "${role.name}" because your own active account is assigned to it. Reassign yourself first.`,
+          'SELF_DELETE_BLOCKED',
+        );
+      }
+
+      const affectedSuperAdmins = assignedUsers.filter((u) => u.is_super_admin === 1);
+      if (affectedSuperAdmins.length > 0 && !req.auth!.isSuperAdmin) {
+        throw new AppError(
+          403,
+          `Only a Super Administrator can delete a role assigned to Super Administrator accounts.`,
+          'FORBIDDEN',
+        );
+      }
+
+      if (affectedSuperAdmins.length > 0) {
+        const affectedActiveSupers = affectedSuperAdmins.filter((u) => u.status === 'ACTIVE').length;
+        const totalActiveSupers =
+          queryOne<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM users WHERE organization_id = ? AND is_super_admin = 1 AND status = 'ACTIVE'`,
+            [orgId],
+          )?.cnt ?? 0;
+        if (totalActiveSupers - affectedActiveSupers < 1) {
+          throw new AppError(
+            400,
+            `Cannot delete "${role.name}" because it would remove the last active Super Administrator.`,
+            'LAST_ADMIN_PROTECTED',
+          );
+        }
+      }
+
+      const userIds = assignedUsers.map((u) => u.id);
+      if (userIds.length > 0) {
+        const placeholders = userIds.map(() => '?').join(', ');
+
+        // Clear soft references & non-cascading FKs before deleting users to guarantee zero orphans
+        execute(
+          `UPDATE departments SET head_user_id = NULL WHERE organization_id = ? AND head_user_id IN (${placeholders})`,
+          [orgId, ...userIds],
+        );
+        execute(
+          `UPDATE optical_technicians SET user_id = NULL WHERE organization_id = ? AND user_id IN (${placeholders})`,
+          [orgId, ...userIds],
+        );
+        execute(`DELETE FROM refresh_tokens WHERE user_id IN (${placeholders})`, userIds);
+        execute(`DELETE FROM user_branch_access WHERE user_id IN (${placeholders})`, userIds);
+        execute(`DELETE FROM user_warehouse_access WHERE user_id IN (${placeholders})`, userIds);
+        execute(`DELETE FROM user_department_access WHERE user_id IN (${placeholders})`, userIds);
+        execute(`DELETE FROM user_roles WHERE user_id IN (${placeholders})`, userIds);
+        execute(
+          `DELETE FROM users WHERE organization_id = ? AND id IN (${placeholders})`,
+          [orgId, ...userIds],
+        );
+      }
+
+      execute(`DELETE FROM user_roles WHERE role_id = ?`, [role.id]);
       execute(`DELETE FROM role_permissions WHERE role_id = ?`, [role.id]);
       execute(`DELETE FROM roles WHERE id = ? AND organization_id = ?`, [role.id, orgId]);
+
+      deletedUsers = assignedUsers.map((u) => ({
+        id: u.id,
+        email: u.email,
+        fullName: u.full_name,
+      }));
+
       recordAudit({
         organizationId: orgId,
         userId: req.auth!.userId,
         action: 'ROLE_DELETED',
         entityType: 'ROLE',
         entityId: role.id,
-        details: { code: role.code, name: role.name },
+        details: {
+          code: role.code,
+          name: role.name,
+          deletedUserCount: deletedUsers.length,
+          deletedUserEmails: deletedUsers.map((u) => u.email),
+        },
         ipAddress: req.ip,
       });
     });
 
-    res.json({ ok: true, id: role.id });
+    res.json({
+      ok: true,
+      id: role.id,
+      code: role.code,
+      name: role.name,
+      deletedUserCount: deletedUsers.length,
+      deletedUsers,
+    });
   } catch (err) {
     next(err);
   }
@@ -336,7 +438,7 @@ router.get('/roles/:id/users', requirePermission('roles:read', 'users:read'), (r
 });
 
 // 8. List all staff with ALL assigned roles, branches & warehouses
-router.get('/users', requirePermission('users:read', 'roles:read', 'org:read'), (req, res) => {
+router.get('/users', requirePermission('users:read', 'roles:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const users = queryAll<{
     id: string;
@@ -417,8 +519,8 @@ router.put('/users/:id/roles', requirePermission('roles:update', 'roles:manage',
     if (!target) throw new AppError(404, 'Staff member not found', 'NOT_FOUND');
 
     const uniqueRoleIds = Array.from(new Set(body.roleIds));
-    const roleRows = queryAll<{ id: string; code: string; name: string }>(
-      `SELECT id, code, name FROM roles WHERE organization_id = ? AND id IN (${uniqueRoleIds.map(() => '?').join(',')})`,
+    const roleRows = queryAll<{ id: string; code: string; name: string; permissions_json: string }>(
+      `SELECT id, code, name, permissions_json FROM roles WHERE organization_id = ? AND id IN (${uniqueRoleIds.map(() => '?').join(',')})`,
       [orgId, ...uniqueRoleIds],
     );
     if (roleRows.length !== uniqueRoleIds.length) {
@@ -428,6 +530,12 @@ router.put('/users/:id/roles', requirePermission('roles:update', 'roles:manage',
     const willBeSuperAdmin = roleRows.some((r) => r.code === 'SUPER_ADMIN');
     if (willBeSuperAdmin && target.is_super_admin !== 1 && !req.auth!.isSuperAdmin) {
       throw new AppError(403, 'Only a Super Administrator can grant the Super Administrator role', 'FORBIDDEN');
+    }
+    if (!req.auth!.isSuperAdmin && !req.auth!.permissions.includes('*')) {
+      for (const r of roleRows) {
+        const rPerms = getRolePermissions(r.id, r.permissions_json);
+        assertNoPermissionEscalation(req.auth!, rPerms);
+      }
     }
     if (target.is_super_admin === 1 && !willBeSuperAdmin) {
       const superAdminCount = queryOne<{ cnt: number }>(
@@ -653,7 +761,7 @@ router.put('/users/:id/password', requirePermission('users:update', 'users:manag
 });
 
 // 11. RBAC & Security Audit Logs
-router.get('/audit-logs', requirePermission('roles:read', 'users:read', 'org:read'), (req, res) => {
+router.get('/audit-logs', requirePermission('audit:read', 'roles:read', 'system_config:read'), (req, res) => {
   const logs = queryAll(
     `SELECT a.*, u.full_name AS actor_name
      FROM audit_logs a

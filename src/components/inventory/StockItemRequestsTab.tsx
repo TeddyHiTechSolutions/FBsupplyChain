@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Edit3,
   Eye,
   FileSpreadsheet,
   FileText,
+  Lock,
   Plus,
   Printer,
   Send,
@@ -22,17 +24,7 @@ import {
   type StockItemRequestRecord,
 } from '../../utils/stockRequestExport';
 import { StockItemRequestPrintView } from './StockItemRequestPrintView';
-
-interface CatalogProduct {
-  id: string;
-  product_code?: string | null;
-  sku: string;
-  name: string;
-  issue_uom: string;
-  standard_cost: number;
-  selling_price: number;
-  category_name?: string;
-}
+import { StockItemSearchPicker, type LookupCatalogItem } from './StockItemSearchPicker';
 
 interface DraftLine {
   key: string;
@@ -43,6 +35,8 @@ interface DraftLine {
   qty: string;
   unitPrice: string;
   notes: string;
+  availableQty?: number | null;
+  categoryName?: string | null;
 }
 
 const makeEmptyLine = (): DraftLine => ({
@@ -105,9 +99,10 @@ export function StockItemRequestsTab({
   const [issuedByName, setIssuedByName] = useState<string>('');
   const [approvedByName, setApprovedByName] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
-  const [lines, setLines] = useState<DraftLine[]>([makeEmptyLine()]);
+  const [lines, setLines] = useState<DraftLine[]>([]);
 
-  const canWrite = can('inventory:write', 'departments:write', 'warehouses:write');
+  const canWrite = can('stock_requests:create', 'stock_requests:update', 'departments:write', 'inventory:write', 'warehouses:write');
+  const canDelete = can('stock_requests:delete', 'departments:delete', 'departments:write', 'inventory:write', 'warehouses:write');
   const isDepartmentLocked = Boolean(
     scopedDepartment || (user && !user.isSuperAdmin && user.hasOrgWideDepartmentAccess === false),
   );
@@ -132,15 +127,32 @@ export function StockItemRequestsTab({
       apiRequest<{ request: StockItemRequestRecord }>(`/api/inventory/stock-requests/${activeId}`),
   });
 
-  const productsQuery = useQuery({
-    queryKey: ['products-catalog-sir'],
-    queryFn: () => apiRequest<{ products: CatalogProduct[] }>('/api/products/catalog'),
+  const nextNumberQuery = useQuery({
+    queryKey: ['stock-item-request-next-number', branchId],
+    enabled: mode === 'form' && !editingId,
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (branchId) qs.set('branchId', branchId);
+      return apiRequest<{ nextRequestNumber: string; branchId: string | null }>(
+        `/api/inventory/stock-requests/next-number?${qs.toString()}`,
+      );
+    },
+    staleTime: 0,
   });
 
-  const products = productsQuery.data?.products || [];
   const departments = orgSummary?.departments || [];
   const branches = orgSummary?.branches || [];
   const warehouses = orgSummary?.warehouses || [];
+
+  const existingProductQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of lines) {
+      if (!line.productId) continue;
+      const q = Number(line.qty) || 0;
+      map.set(line.productId, Number(((map.get(line.productId) || 0) + q).toFixed(3)));
+    }
+    return map;
+  }, [lines]);
 
   const grandTotal = useMemo(
     () =>
@@ -155,7 +167,15 @@ export function StockItemRequestsTab({
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ['stock-item-requests'] });
     qc.invalidateQueries({ queryKey: ['stock-item-request-detail'] });
+    qc.invalidateQueries({ queryKey: ['stock-item-request-next-number'] });
+    qc.invalidateQueries({ queryKey: ['sir-item-lookup'] });
     qc.invalidateQueries({ queryKey: ['approvals'] });
+    qc.invalidateQueries({ queryKey: ['inventory-balances'] });
+    qc.invalidateQueries({ queryKey: ['inventory-ledger'] });
+    qc.invalidateQueries({ queryKey: ['warehouses-list'] });
+    qc.invalidateQueries({ queryKey: ['dept-dashboard'] });
+    qc.invalidateQueries({ queryKey: ['dept-stock'] });
+    qc.invalidateQueries({ queryKey: ['dept-ledger'] });
   };
 
   const openNewForm = useCallback(() => {
@@ -182,7 +202,7 @@ export function StockItemRequestsTab({
     setIssuedByName('');
     setApprovedByName('');
     setNotes('');
-    setLines([makeEmptyLine()]);
+    setLines([]);
     setMode('form');
   }, [scopedDepartment, departments, selectedBranchId, branches, selectedWarehouseId, warehouses, user?.fullName]);
 
@@ -223,8 +243,10 @@ export function StockItemRequestsTab({
               qty: String(item.qty),
               unitPrice: String(item.unit_price),
               notes: item.notes || '',
+              availableQty: typeof item.available_qty === 'number' ? item.available_qty : null,
+              categoryName: item.category_name || null,
             }))
-          : [makeEmptyLine()],
+          : [],
       );
       setMode('form');
     } catch (err) {
@@ -291,7 +313,7 @@ export function StockItemRequestsTab({
       if (editingId) {
         const updated = await apiRequest<{ request: StockItemRequestRecord }>(
           `/api/inventory/stock-requests/${editingId}`,
-          { method: 'PUT', body: JSON.stringify(payload) },
+          { method: 'PUT', body: payload },
         );
         if (submitImmediately && updated.request.status !== 'SUBMITTED') {
           return apiRequest<{ request: StockItemRequestRecord }>(
@@ -304,7 +326,7 @@ export function StockItemRequestsTab({
 
       return apiRequest<{ request: StockItemRequestRecord }>('/api/inventory/stock-requests', {
         method: 'POST',
-        body: JSON.stringify({ ...payload, submitImmediately }),
+        body: { ...payload, submitImmediately },
       });
     },
     onSuccess: (res, submitImmediately) => {
@@ -326,22 +348,33 @@ export function StockItemRequestsTab({
 
   const actionMutation = useMutation({
     mutationFn: async (params: { id: string; action: 'submit' | 'approve' | 'reject' | 'issue'; reason?: string }) => {
-      const body = params.action === 'reject' ? JSON.stringify({ reason: params.reason }) : JSON.stringify({});
-      return apiRequest<{ request: StockItemRequestRecord }>(
+      const body = params.action === 'reject' ? { reason: params.reason } : {};
+      return apiRequest<{
+        request: StockItemRequestRecord;
+        issueSummary?: { stockTxNumber: string | null; issuedTotalCost: number; allocatedBatchCount: number; deptLedgerCreditedCount: number; manualItemCount: number };
+      }>(
         `/api/inventory/stock-requests/${params.id}/${params.action}`,
         { method: 'POST', body },
       );
     },
     onSuccess: (res, params) => {
       invalidateAll();
+      if (params.action === 'issue') {
+        const tx = res.issueSummary?.stockTxNumber;
+        setFeedback({
+          type: 'ok',
+          text: tx
+            ? `${res.request.request_number} issued from Central Main Store (Stock Tx ${tx}). Inventory balances updated against ${res.request.department_name}.`
+            : `${res.request.request_number} marked as issued to ${res.request.department_name}.`,
+        });
+        return;
+      }
       const label =
         params.action === 'submit'
-          ? 'submitted for approval'
+          ? 'submitted to Central Main Store for review and approval'
           : params.action === 'approve'
-            ? 'approved'
-            : params.action === 'reject'
-              ? 'rejected'
-              : 'marked as issued';
+            ? 'approved for issue'
+            : 'rejected';
       setFeedback({ type: 'ok', text: `${res.request.request_number} ${label}.` });
     },
     onError: (err) => {
@@ -362,25 +395,37 @@ export function StockItemRequestsTab({
     },
   });
 
-  const handleSelectProduct = (lineKey: string, productId: string) => {
-    const prod = products.find((p) => p.id === productId);
-    setLines((prev) =>
-      prev.map((l) => {
-        if (l.key !== lineKey) return l;
-        if (!prod) {
-          return { ...l, productId: '' };
-        }
-        const defaultPrice = prod.standard_cost > 0 ? prod.standard_cost : prod.selling_price || 0;
-        return {
-          ...l,
-          productId: prod.id,
-          itemCode: prod.product_code || prod.sku,
-          itemDescription: prod.name,
-          uom: prod.issue_uom || 'UNIT',
-          unitPrice: defaultPrice.toFixed(2),
-        };
-      }),
-    );
+  const handleAddLookupItem = (item: LookupCatalogItem) => {
+    setLines((prev) => {
+      const existingIdx = prev.findIndex((l) => l.productId === item.id);
+      if (existingIdx >= 0) {
+        return prev.map((l, idx) => {
+          if (idx !== existingIdx) return l;
+          const nextQty = Number(((Number(l.qty) || 0) + 1).toFixed(3));
+          return {
+            ...l,
+            qty: String(nextQty),
+            availableQty: item.availableQty,
+            categoryName: item.categoryName,
+          };
+        });
+      }
+      return [
+        ...prev,
+        {
+          key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          productId: item.id,
+          itemCode: item.itemCode,
+          itemDescription: item.name,
+          uom: item.uom || 'UNIT',
+          qty: '1',
+          unitPrice: item.unitPrice.toFixed(2),
+          notes: '',
+          availableQty: item.availableQty,
+          categoryName: item.categoryName,
+        },
+      ];
+    });
   };
 
   const updateLine = (lineKey: string, field: keyof DraftLine, value: string) => {
@@ -388,7 +433,7 @@ export function StockItemRequestsTab({
   };
 
   const removeLine = (lineKey: string) => {
-    setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== lineKey) : prev));
+    setLines((prev) => prev.filter((l) => l.key !== lineKey));
   };
 
   // Summary counters
@@ -457,7 +502,7 @@ export function StockItemRequestsTab({
                 {editingId ? `Edit Stock Item Request · ${editingNumber}` : 'New Store Stock Item Request Form'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Select products from the inventory catalog to auto-fill code, description, UOM, and unit price, or enter custom rows.
+                Request numbers are assigned automatically. Search by category, item code, or name to add items with live stock quantities.
               </p>
             </div>
             <button
@@ -490,14 +535,28 @@ export function StockItemRequestsTab({
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                  Request No.
+                  Request No. (Auto)
                 </label>
-                <input
-                  type="text"
-                  readOnly
-                  value={editingId ? editingNumber : 'Auto-generated on save'}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 bg-slate-50 text-slate-600 rounded-md"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={
+                      editingId
+                        ? editingNumber
+                        : nextNumberQuery.data?.nextRequestNumber || 'Generating...'
+                    }
+                    className="w-full pl-3 pr-8 py-2 text-xs font-mono font-semibold border border-slate-200 bg-slate-50 text-slate-700 rounded-md cursor-not-allowed select-all"
+                  />
+                  <Lock
+                    className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Auto-generated unique reference · locked.
+                </p>
               </div>
 
               <div>
@@ -541,20 +600,29 @@ export function StockItemRequestsTab({
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600 mb-1">
-                  Issuing Store / Warehouse
+                  Issuing Store
                 </label>
-                <select
-                  value={warehouseId}
-                  onChange={(e) => setWarehouseId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                >
-                  <option value="">Any Store / Unassigned</option>
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({w.branch_name})
-                    </option>
-                  ))}
-                </select>
+                {warehouses.length > 1 ? (
+                  <select
+                    value={warehouseId}
+                    onChange={(e) => setWarehouseId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                  >
+                    <option value="">Central Main Store (Default)</option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.branch_name})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    readOnly
+                    value={warehouses[0] ? `${warehouses[0].code} · ${warehouses[0].name}` : 'MAIN-STORE · Central Main Store'}
+                    className="w-full px-3 py-2 text-xs font-medium border border-slate-200 bg-slate-50 text-slate-800 rounded-md"
+                  />
+                )}
               </div>
 
               {!departmentId && !isDepartmentLocked && (
@@ -573,128 +641,178 @@ export function StockItemRequestsTab({
               )}
             </div>
 
-            {/* 2. Item List Table */}
+            {/* 2. Searchable Item Picker */}
+            <StockItemSearchPicker
+              branchId={branchId}
+              warehouseId={warehouseId}
+              currency={currency}
+              existingProductQtyMap={existingProductQtyMap}
+              onSelectItem={handleAddLookupItem}
+              onAddCustomRow={() => setLines((prev) => [...prev, makeEmptyLine()])}
+            />
+
+            {/* 3. Item List Table */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Item List
+                  Requested Items ({lines.length})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setLines((prev) => [...prev, makeEmptyLine()])}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Row
-                </button>
+                {lines.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLines([])}
+                    className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear all rows
+                  </button>
+                )}
               </div>
 
               <div className="border border-slate-200 rounded-md overflow-x-auto">
-                <table className="w-full text-xs min-w-[820px] border-collapse">
+                <table className="w-full text-xs min-w-[760px] border-collapse">
                   <thead>
                     <tr className="bg-slate-900 text-white">
                       <th className="px-2 py-2.5 text-center font-semibold w-10">No.</th>
-                      <th className="px-2 py-2.5 text-left font-semibold w-44">Catalog Lookup</th>
-                      <th className="px-2 py-2.5 text-left font-semibold w-28">Item Code</th>
+                      <th className="px-2 py-2.5 text-left font-semibold w-32">Item Code</th>
                       <th className="px-2 py-2.5 text-left font-semibold">Item Description</th>
                       <th className="px-2 py-2.5 text-left font-semibold w-20">UOM</th>
-                      <th className="px-2 py-2.5 text-right font-semibold w-20">Qty</th>
+                      <th className="px-2 py-2.5 text-right font-semibold w-24">Qty</th>
                       <th className="px-2 py-2.5 text-right font-semibold w-28">Unit Price</th>
                       <th className="px-2 py-2.5 text-right font-semibold w-28">Total Price</th>
                       <th className="px-2 py-2.5 w-10"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {lines.map((line, idx) => {
-                      const rowTotal = (Number(line.qty) || 0) * (Number(line.unitPrice) || 0);
-                      return (
-                        <tr key={line.key} className="align-top hover:bg-slate-50/50">
-                          <td className="px-2 py-2.5 text-center font-mono text-slate-500">
-                            {idx + 1}
-                          </td>
-                          <td className="px-2 py-2">
-                            <select
-                              value={line.productId}
-                              onChange={(e) => handleSelectProduct(line.key, e.target.value)}
-                              className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                            >
-                              <option value="">Manual entry...</option>
-                              {products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [{p.product_code || p.sku}] {p.name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={line.itemCode}
-                              onChange={(e) => updateLine(line.key, 'itemCode', e.target.value)}
-                              placeholder="1001"
-                              className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={line.itemDescription}
-                              onChange={(e) => updateLine(line.key, 'itemDescription', e.target.value)}
-                              placeholder="Item description"
-                              className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="text"
-                              value={line.uom}
-                              onChange={(e) => updateLine(line.key, 'uom', e.target.value)}
-                              placeholder="PCS"
-                              className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="number"
-                              min="0.001"
-                              step="any"
-                              value={line.qty}
-                              onChange={(e) => updateLine(line.key, 'qty', e.target.value)}
-                              className="w-full px-2 py-1.5 text-xs font-mono text-right tabular-nums border border-slate-300 rounded"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={line.unitPrice}
-                              onChange={(e) => updateLine(line.key, 'unitPrice', e.target.value)}
-                              className="w-full px-2 py-1.5 text-xs font-mono text-right tabular-nums border border-slate-300 rounded"
-                            />
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900">
-                            {formatMoney(rowTotal, currency)}
-                          </td>
-                          <td className="px-2 py-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => removeLine(line.key)}
-                              disabled={lines.length === 1}
-                              className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30"
-                              title="Remove row"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {lines.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-8 text-center text-xs text-slate-500">
+                          No items added yet. Use the category filter and search box above to add items from the catalog.
+                        </td>
+                      </tr>
+                    ) : (
+                      lines.map((line, idx) => {
+                        const qtyNum = Number(line.qty) || 0;
+                        const rowTotal = qtyNum * (Number(line.unitPrice) || 0);
+                        const isCatalog = Boolean(line.productId);
+                        const hasAvailInfo = typeof line.availableQty === 'number';
+                        const exceedsStock = isCatalog && hasAvailInfo && qtyNum > (line.availableQty as number);
+                        return (
+                          <tr key={line.key} className="align-top hover:bg-slate-50/50">
+                            <td className="px-2 py-2.5 text-center font-mono text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="px-2 py-2">
+                              {isCatalog ? (
+                                <div className="px-2 py-1.5 text-xs font-mono font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded">
+                                  {line.itemCode}
+                                </div>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={line.itemCode}
+                                  onChange={(e) => updateLine(line.key, 'itemCode', e.target.value)}
+                                  placeholder="Code"
+                                  className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded"
+                                />
+                              )}
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                type="text"
+                                value={line.itemDescription}
+                                onChange={(e) => updateLine(line.key, 'itemDescription', e.target.value)}
+                                placeholder="Item description"
+                                className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded"
+                              />
+                              {(line.categoryName || hasAvailInfo) && (
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                                  {line.categoryName && (
+                                    <span className="text-slate-500">{line.categoryName}</span>
+                                  )}
+                                  {line.categoryName && hasAvailInfo && (
+                                    <span className="text-slate-300" aria-hidden="true">·</span>
+                                  )}
+                                  {hasAvailInfo && (
+                                    <span
+                                      className={`font-mono tabular-nums ${
+                                        (line.availableQty as number) <= 0
+                                          ? 'text-red-600 font-medium'
+                                          : 'text-slate-600'
+                                      }`}
+                                    >
+                                      Avail: {line.availableQty} {line.uom}
+                                    </span>
+                                  )}
+                                  {exceedsStock && (
+                                    <span className="inline-flex items-center gap-0.5 text-amber-700 font-medium">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Exceeds available stock
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-2 py-2">
+                              {isCatalog ? (
+                                <div className="px-2 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded">
+                                  {line.uom}
+                                </div>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={line.uom}
+                                  onChange={(e) => updateLine(line.key, 'uom', e.target.value)}
+                                  placeholder="PCS"
+                                  className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded"
+                                />
+                              )}
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                type="number"
+                                min="0.001"
+                                step="any"
+                                value={line.qty}
+                                onChange={(e) => updateLine(line.key, 'qty', e.target.value)}
+                                className={`w-full px-2 py-1.5 text-xs font-mono text-right tabular-nums border rounded ${
+                                  exceedsStock
+                                    ? 'border-amber-400 bg-amber-50/40 text-amber-900'
+                                    : 'border-slate-300'
+                                }`}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={line.unitPrice}
+                                onChange={(e) => updateLine(line.key, 'unitPrice', e.target.value)}
+                                className="w-full px-2 py-1.5 text-xs font-mono text-right tabular-nums border border-slate-300 rounded"
+                              />
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900">
+                              {formatMoney(rowTotal, currency)}
+                            </td>
+                            <td className="px-2 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => removeLine(line.key)}
+                                className="p-1 text-slate-400 hover:text-red-600"
+                                title="Remove row"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-100 border-t border-slate-300">
                       <td
-                        colSpan={7}
+                        colSpan={6}
                         className="px-3 py-2.5 text-right text-xs font-bold uppercase tracking-wide text-slate-800"
                       >
                         Grand Total
@@ -851,7 +969,7 @@ export function StockItemRequestsTab({
           r.requested_by_name.toLowerCase().includes(q)
         }
         emptyTitle="No stock item requests yet"
-        emptyDescription="Click 'New Stock Item Request' to create a printable A4 requisition."
+        emptyDescription="Click 'New Stock Item Request' to request stock items from the Central Main Store."
         columns={[
           {
             key: 'reqNo',
@@ -964,7 +1082,7 @@ export function StockItemRequestsTab({
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
                 )}
-                {canWrite && r.status === 'DRAFT' && (
+                {canDelete && r.status === 'DRAFT' && (
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(r)}

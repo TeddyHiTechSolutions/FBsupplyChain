@@ -72,21 +72,14 @@ interface StaffSummary {
 }
 
 const DEPT_TYPE_OPTIONS = [
-  { value: 'OPD', label: 'OPD / Outpatient' },
-  { value: 'OT', label: 'Operating Room (OR)' },
+  { value: 'OPD', label: 'OPD (Outpatient Department)' },
+  { value: 'OT', label: 'OR (Operating Room)' },
   { value: 'OPTICAL', label: 'Optical Shop' },
   { value: 'PHARMACY', label: 'Pharmacy' },
   { value: 'HOUSEKEEPING', label: 'Housekeeping' },
-  { value: 'FINANCE_ADMIN', label: 'Finance & Administration' },
+  { value: 'FINANCE_ADMIN', label: 'Finance and Administration' },
   { value: 'CARD_ROOM', label: 'Card Room' },
   { value: 'SECURITY', label: 'Security' },
-  { value: 'CLINICAL', label: 'Clinical' },
-  { value: 'SURGICAL', label: 'Surgical / Theatre' },
-  { value: 'WARD', label: 'Inpatient Ward' },
-  { value: 'CSSD', label: 'CSSD / Sterilization' },
-  { value: 'DIAGNOSTICS', label: 'Diagnostics / Lab' },
-  { value: 'ADMIN', label: 'Administration' },
-  { value: 'GENERAL', label: 'General' },
 ];
 
 const DEPT_TYPE_LABELS: Record<string, string> = Object.fromEntries(
@@ -599,19 +592,25 @@ export function DepartmentManagementTab() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-              aria-label="Filter by branch"
-            >
-              <option value="ALL">All Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            {branches.length > 1 ? (
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                aria-label="Filter by branch"
+              >
+                <option value="ALL">All Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="text-xs border border-slate-200 rounded-md px-2.5 py-2 bg-slate-50 text-slate-700 font-medium truncate">
+                {branches[0]?.name || 'Mekelle Main Branch'}
+              </div>
+            )}
 
             <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-md shrink-0">
               {(['ALL', 'ACTIVE', 'INACTIVE'] as const).map((st) => (
@@ -817,20 +816,26 @@ export function DepartmentManagementTab() {
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Branch <span className="text-rose-600">*</span>
                 </label>
-                <select
-                  required
-                  disabled={editingBranchLocked}
-                  value={form.branchId}
-                  onChange={(e) => setForm({ ...form, branchId: e.target.value })}
-                  className="w-full text-xs border border-slate-300 rounded-md px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-100 disabled:text-slate-600"
-                >
-                  <option value="">Select branch...</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.code})
-                    </option>
-                  ))}
-                </select>
+                {branches.length > 1 ? (
+                  <select
+                    required
+                    disabled={editingBranchLocked}
+                    value={form.branchId}
+                    onChange={(e) => setForm({ ...form, branchId: e.target.value })}
+                    className="w-full text-xs border border-slate-300 rounded-md px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-100 disabled:text-slate-600"
+                  >
+                    <option value="">Select branch...</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.code})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="w-full text-xs border border-slate-200 rounded-md px-3 py-2 bg-slate-50 text-slate-700 font-medium truncate">
+                    {branches[0]?.name || 'Mekelle Main Branch'}
+                  </div>
+                )}
                 {editingBranchLocked && (
                   <p className="text-[11px] text-amber-700 mt-1">
                     Branch cannot be changed because this department has linked requests or inventory transactions.

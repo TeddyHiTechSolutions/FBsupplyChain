@@ -934,7 +934,7 @@ export function applySqliteSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       organization_id TEXT NOT NULL REFERENCES organizations(id),
       branch_id TEXT NOT NULL REFERENCES branches(id),
-      user_id TEXT REFERENCES users(id),
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       full_name TEXT NOT NULL,
       specialty TEXT NOT NULL DEFAULT 'Edging & Assembly',
       max_concurrent_jobs INTEGER NOT NULL DEFAULT 8,

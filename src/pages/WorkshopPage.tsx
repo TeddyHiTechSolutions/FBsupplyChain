@@ -426,12 +426,14 @@ export function WorkshopPage() {
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search job #, order #, customer, tech..." className="w-full pl-8 pr-2.5 py-1.5 border border-slate-300 rounded-md" />
               </div>
-              <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
-                <option value="">All Branches</option>
-                {orgSummary?.branches.map((b) => (
-                  <option key={b.id} value={b.id}>{b.code}</option>
-                ))}
-              </select>
+              {orgSummary?.branches && orgSummary.branches.length > 1 && (
+                <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
+                  <option value="">All Branches</option>
+                  {orgSummary.branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.code}</option>
+                  ))}
+                </select>
+              )}
               <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="px-2.5 py-1.5 border border-slate-300 rounded-md bg-white">
                 <option value="">All Stages</option>
                 {stages.map((s) => (

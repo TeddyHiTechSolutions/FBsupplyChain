@@ -5,6 +5,7 @@ import { seedOpticalSuiteData } from '../../database/seedOphthalmology.ts';
 import { recordAudit } from '../../middleware/audit.ts';
 import { assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 import { postBalancedJournal } from '../finance/finance.service.ts';
 import { issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory.service.ts';
 
@@ -556,9 +557,8 @@ router.post('/jobs/:id/qc', requirePermission('workshop:qc', 'workshop:assign', 
     if (body.result === 'EXCEPTION_APPROVED') {
       const canAuthorizeException =
         req.auth!.isSuperAdmin ||
-        req.auth!.permissions.includes('*') ||
-        req.auth!.permissions.includes('workshop:qc') ||
-        req.auth!.permissions.includes('workshop:assign');
+        hasPermissionMatch(req.auth!.permissions, 'workshop:qc') ||
+        hasPermissionMatch(req.auth!.permissions, 'workshop:assign');
       if (!canAuthorizeException) {
         throw new AppError(403, 'Authorized QC Inspector or Supervisor role required for QC exception approval', 'FORBIDDEN');
       }

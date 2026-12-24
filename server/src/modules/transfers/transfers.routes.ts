@@ -5,11 +5,12 @@ import { recordAudit } from '../../middleware/audit.ts';
 import { assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
 import { issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory.service.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 
 const router = Router();
 router.use(requireAuth);
 
-router.get('/', (req, res) => {
+router.get('/', requirePermission('transfers:read', 'warehouses:read', 'inventory:read'), (req, res) => {
   const orgId = req.auth!.organizationId;
   const transfers = queryAll(
     `SELECT t.*,
@@ -30,6 +31,7 @@ router.get('/', (req, res) => {
       req.auth!.allowedWarehouseIds.includes(String(t.to_warehouse_id)),
   );
 
+  const allowedTransferIds = new Set(transfers.map((t: Record<string, unknown>) => String(t.id)));
   const items = queryAll(
     `SELECT wti.*, p.name AS product_name, p.sku, p.issue_uom
      FROM warehouse_transfer_items wti
@@ -37,7 +39,7 @@ router.get('/', (req, res) => {
      JOIN warehouse_transfers wt ON wt.id = wti.transfer_id
      WHERE wt.organization_id = ?`,
     [orgId],
-  );
+  ).filter((item: Record<string, unknown>) => req.auth!.isSuperAdmin || allowedTransferIds.has(String(item.transfer_id)));
 
   res.json({ transfers, items });
 });
@@ -121,6 +123,14 @@ router.post('/:id/dispatch', requirePermission('transfers:write'), (req, res, ne
     assertWarehouseAccess(req.auth!, tr.from_warehouse_id);
     if (!['APPROVED', 'PENDING_APPROVAL'].includes(tr.status)) {
       throw new AppError(400, `Cannot dispatch transfer in status ${tr.status}`, 'INVALID_STATUS');
+    }
+    if (
+      tr.status === 'PENDING_APPROVAL' &&
+      !req.auth!.isSuperAdmin &&
+      !hasPermissionMatch(req.auth!.permissions, 'transfers:approve') &&
+      !hasPermissionMatch(req.auth!.permissions, 'approvals:act')
+    ) {
+      throw new AppError(403, 'Transfer must be approved before dispatch', 'APPROVAL_REQUIRED');
     }
 
     const result = withTransaction(() => {

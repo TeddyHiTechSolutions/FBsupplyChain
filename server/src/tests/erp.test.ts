@@ -683,8 +683,8 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
 
   it('enforces clinical department inventory scope, FEFO consumption, expired disposal, authorized transfers, adjustments, counts & returns', () => {
     const adminCtx = loadUserAuthContext(adminUserA)!;
-    const catSuiteId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'CAT-01'`, [orgA])!.id;
-    const mainOtId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OT-01'`, [orgA])!.id;
+    const catSuiteId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OR-01'`, [orgA])!.id;
+    const mainOtId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OPD-01'`, [orgA])!.id;
     const iol21Id = queryOne<{ id: string }>(`SELECT id FROM products WHERE organization_id = ? AND sku = 'IOL-SN60-210'`, [orgA])!.id;
     const ovdId = queryOne<{ id: string }>(`SELECT id FROM products WHERE organization_id = ? AND sku = 'SURG-OVD-14'`, [orgA])!.id;
 
@@ -722,24 +722,24 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
       patientOrCaseRef: 'OT-CASE-2026-901',
       items: [{ productId: iol21Id, qty: 2 }],
     });
-    expect(conRes.allocatedBatches[0].batchNumber).toBe('CAT-IOL21-27A');
+    expect(conRes.allocatedBatches[0].batchNumber).toBe('OR-IOL21-27A');
 
-    // OT-01 has 2 expired OVD (OT-OVD-EXP25) + 4 valid OVD (OT-OVD-27C); consuming 5 must fail!
+    // OR-01 has 2 expired OVD (OR-OVD-EXP25) + 4 valid OVD (OR-OVD-27C); consuming 5 must fail!
     expect(() =>
       consumeDepartmentStockAtomic({
         auth: adminCtx,
-        departmentId: mainOtId,
+        departmentId: catSuiteId,
         patientOrCaseRef: 'OT-CASE-BLOCK',
         items: [{ productId: ovdId, qty: 5 }],
       }),
     ).toThrow(/non-expired FEFO/i);
 
-    // 4. Write off expired batch in OT-01
+    // 4. Write off expired batch in OR-01
     const wst = recordDepartmentWastageAtomic({
       auth: adminCtx,
-      departmentId: mainOtId,
+      departmentId: catSuiteId,
       productId: ovdId,
-      batchNumber: 'OT-OVD-EXP25',
+      batchNumber: 'OR-OVD-EXP25',
       wastageType: 'EXPIRED',
       qty: 2,
       reason: 'Expired batch removed on cycle inspection',
@@ -772,7 +772,7 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
       auth: adminCtx,
       departmentId: catSuiteId,
       productId: iol21Id,
-      batchNumber: 'CAT-IOL21-28B',
+      batchNumber: 'OR-IOL21-28B',
       adjustmentType: 'DECREASE',
       qty: 1,
       reason: 'Package crushed in theatre cabinet',
@@ -824,18 +824,18 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
 
     // 9. Physical stock count reconciliation updates batch qty and posts PHYSICAL_COUNT_ADJ
     const batchBeforeCnt = queryOne<{ qty_on_hand: number }>(
-      `SELECT qty_on_hand FROM department_stock_batches WHERE department_id = ? AND product_id = ? AND batch_number = 'CAT-IOL21-28B'`,
+      `SELECT qty_on_hand FROM department_stock_batches WHERE department_id = ? AND product_id = ? AND batch_number = 'OR-IOL21-28B'`,
       [catSuiteId, iol21Id],
     )!.qty_on_hand;
     const cnt = reconcilePhysicalCountAtomic({
       auth: adminCtx,
       departmentId: catSuiteId,
       notes: 'Weekly surgical cabinet audit',
-      items: [{ productId: iol21Id, batchNumber: 'CAT-IOL21-28B', countedQty: batchBeforeCnt + 1 }],
+      items: [{ productId: iol21Id, batchNumber: 'OR-IOL21-28B', countedQty: batchBeforeCnt + 1 }],
     });
     expect(cnt.varianceLinesCount).toBe(1);
     const batchAfterCnt = queryOne<{ qty_on_hand: number }>(
-      `SELECT qty_on_hand FROM department_stock_batches WHERE department_id = ? AND product_id = ? AND batch_number = 'CAT-IOL21-28B'`,
+      `SELECT qty_on_hand FROM department_stock_batches WHERE department_id = ? AND product_id = ? AND batch_number = 'OR-IOL21-28B'`,
       [catSuiteId, iol21Id],
     )!.qty_on_hand;
     expect(batchAfterCnt).toBe(batchBeforeCnt + 1);
@@ -917,8 +917,8 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
 
   it('tracks batches & expiry windows across all hospital stores and clinical departments with lot traceability and multi-batch transfer preservation', () => {
     const adminCtx = loadUserAuthContext(adminUserA)!;
-    const catSuiteId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'CAT-01'`, [orgA])!.id;
-    const retinaDeptId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OT-01'`, [orgA])!.id;
+    const catSuiteId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OR-01'`, [orgA])!.id;
+    const retinaDeptId = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? AND code = 'OPD-01'`, [orgA])!.id;
     const ovdId = queryOne<{ id: string }>(`SELECT id FROM products WHERE organization_id = ? AND sku = 'SURG-OVD-14'`, [orgA])!.id;
 
     // 1. Unified Cross-Store & Department Batch & Expiry Registry spans both CLINICAL DEPARTMENTS and HOSPITAL STORES
@@ -1102,10 +1102,10 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
     }
   });
 
-  it('supports 17x12 RBAC catalog, role lifecycle protection, multi-role union, and immediate API enforcement', async () => {
-    expect(RBAC_MODULES.length).toBe(17);
-    expect(RBAC_ACTIONS.length).toBe(12);
-    expect(buildCanonicalPermissions().length).toBe(204);
+  it('supports 20x13 RBAC catalog, role lifecycle protection, multi-role union, and immediate API enforcement', async () => {
+    expect(RBAC_MODULES.length).toBe(20);
+    expect(RBAC_ACTIONS.length).toBe(13);
+    expect(buildCanonicalPermissions().length).toBe(260);
     expect(hasPermissionMatch(['company_settings:update'], 'org:write')).toBe(true);
     expect(hasPermissionMatch(['inventory:read'], 'company_settings:update')).toBe(false);
 
@@ -1138,7 +1138,7 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
       });
       expect(catRes.status).toBe(200);
       const catData = (await catRes.json()) as { totalPermissions: number };
-      expect(catData.totalPermissions).toBe(204);
+      expect(catData.totalPermissions).toBe(260);
 
       // 2. Create custom role
       const createRes = await fetch(`${baseUrl}/api/rbac/roles`, {
@@ -1208,32 +1208,157 @@ describe('OptiCare Eye Hospital ERP — Core Business Rules & Invariants', () =>
       });
       expect(allowedNowRes.status).toBe(200);
 
-      // 7. In-use custom role cannot be deleted while assigned to staff
-      const delInUseRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminTokenA}` },
-      });
-      expect(delInUseRes.status).toBe(409);
-
-      // 8. Reassign staff away and delete custom role cleanly
-      await fetch(`${baseUrl}/api/rbac/users/${staffUser.id}/roles`, {
+      // 7. Editing a role's permissions immediately updates access for all assigned users without re-login
+      const revokePermRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
-        body: JSON.stringify({ roleIds: [qcRole.id] }),
+        body: JSON.stringify({
+          name: 'Company Settings Viewer',
+          description: 'Read only now',
+          permissions: ['company_settings:read'],
+        }),
       });
-      const delOkRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+      expect(revokePermRes.status).toBe(200);
+      const revokeData = (await revokePermRes.json()) as { affectedUserCount: number };
+      expect(revokeData.affectedUserCount).toBe(1);
+
+      const revokedUpdateRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+        body: JSON.stringify({ name: 'Should Fail Immediately', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      });
+      expect(revokedUpdateRes.status).toBe(403);
+
+      // Re-grant permission and confirm immediate restoration without re-login
+      const regrantRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          name: 'Company Settings Editor',
+          description: 'Restored update right',
+          permissions: ['company_settings:read', 'company_settings:update'],
+        }),
+      });
+      expect(regrantRes.status).toBe(200);
+
+      const restoredRes = await fetch(`${baseUrl}/api/org/company-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+        body: JSON.stringify({ name: 'Restored Immediately', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      });
+      expect(restoredRes.status).toBe(200);
+
+      // 8. Access control: users without roles:* cannot create/edit/delete roles (even if they hold users:write)
+      const userMgrRoleRes = await fetch(`${baseUrl}/api/rbac/roles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          code: 'HR_CLERK',
+          name: 'HR Clerk',
+          permissions: ['users:read', 'users:write'],
+        }),
+      });
+      expect(userMgrRoleRes.status).toBe(201);
+      const hrRole = (await userMgrRoleRes.json()) as { id: string };
+      const hrUserRes = await fetch(`${baseUrl}/api/auth/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          fullName: 'HR Staff',
+          email: 'hr.clerk@metroeye.org',
+          password: 'Password123!',
+          roleIds: [hrRole.id],
+        }),
+      });
+      expect(hrUserRes.status).toBe(201);
+      const hrUser = (await hrUserRes.json()) as { id: string };
+      const hrToken = jwt.sign({ sub: hrUser.id, orgId: orgA, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+      expect(
+        (
+          await fetch(`${baseUrl}/api/rbac/roles`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hrToken}` },
+            body: JSON.stringify({ code: 'ROGUE', name: 'Rogue Role', permissions: ['finance:manage'] }),
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${hrToken}` },
+          })
+        ).status,
+      ).toBe(403);
+
+      // 9. Delegated role manager cannot escalate privileges or self-delete their own role
+      const delegatedRoleRes = await fetch(`${baseUrl}/api/rbac/roles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          code: 'ROLE_DELEGATE',
+          name: 'Role Delegate',
+          permissions: ['roles:read', 'roles:create', 'roles:update', 'roles:delete'],
+        }),
+      });
+      expect(delegatedRoleRes.status).toBe(201);
+      const delegatedRole = (await delegatedRoleRes.json()) as { id: string };
+      const delegateUserRes = await fetch(`${baseUrl}/api/auth/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTokenA}` },
+        body: JSON.stringify({
+          fullName: 'Delegate User',
+          email: 'delegate@metroeye.org',
+          password: 'Password123!',
+          roleIds: [delegatedRole.id],
+        }),
+      });
+      const delegateUser = (await delegateUserRes.json()) as { id: string };
+      const delegateToken = jwt.sign({ sub: delegateUser.id, orgId: orgA, type: 'access' }, env.jwtAccessSecret, { expiresIn: '10m' });
+
+      const escRes = await fetch(`${baseUrl}/api/rbac/roles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${delegateToken}` },
+        body: JSON.stringify({ code: 'ESCALATED', name: 'Escalated Role', permissions: ['finance:manage'] }),
+      });
+      expect(escRes.status).toBe(403);
+
+      const selfDelRes = await fetch(`${baseUrl}/api/rbac/roles/${delegatedRole.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${delegateToken}` },
+      });
+      expect(selfDelRes.status).toBe(400);
+
+      // 10. Deleting a custom role atomically deletes all assigned users, clears linked refs, invalidates sessions, and leaves zero orphans
+      const deptA = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? LIMIT 1`, [orgA])!;
+      execute(`UPDATE departments SET head_user_id = ? WHERE id = ?`, [staffUser.id, deptA.id]);
+
+      const delCascadeRes = await fetch(`${baseUrl}/api/rbac/roles/${createdRole.id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${adminTokenA}` },
       });
-      expect(delOkRes.status).toBe(200);
+      expect(delCascadeRes.status).toBe(200);
+      const delCascadeData = (await delCascadeRes.json()) as { ok: boolean; deletedUserCount: number };
+      expect(delCascadeData.ok).toBe(true);
+      expect(delCascadeData.deletedUserCount).toBe(1);
 
-      // 9. Revoking role immediately denies access again
-      const revokedRes = await fetch(`${baseUrl}/api/org/company-settings`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
-        body: JSON.stringify({ name: 'Should Fail Now', currency: 'ETB', costingMethod: 'FEFO_WEIGHTED_AVG' }),
+      // Role, user, role mappings, and department head soft reference are all cleaned up atomically
+      expect(queryOne(`SELECT id FROM roles WHERE id = ?`, [createdRole.id])).toBeUndefined();
+      expect(queryOne(`SELECT id FROM users WHERE id = ?`, [staffUser.id])).toBeUndefined();
+      expect(queryOne(`SELECT user_id FROM user_roles WHERE user_id = ? OR role_id = ?`, [staffUser.id, createdRole.id])).toBeUndefined();
+      expect(queryOne(`SELECT permission_code FROM role_permissions WHERE role_id = ?`, [createdRole.id])).toBeUndefined();
+      expect(queryOne<{ head_user_id: string | null }>(`SELECT head_user_id FROM departments WHERE id = ?`, [deptA.id])?.head_user_id).toBeNull();
+
+      // Deleted user's existing JWT is rejected immediately
+      const deletedUserRes = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${staffToken}` },
       });
-      expect(revokedRes.status).toBe(403);
+      expect(deletedUserRes.status).toBe(401);
+
+      // Verify SQLite foreign key integrity has zero violations
+      const fkViolations = queryAll(`PRAGMA foreign_key_check`);
+      expect(fkViolations).toHaveLength(0);
     } finally {
       server.close();
     }

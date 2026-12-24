@@ -259,17 +259,23 @@ export function FinancePage() {
             }}
             className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
           >
-            <select
-              value={expBranchId || orgSummary?.branches[0]?.id || ''}
-              onChange={(e) => setExpBranchId(e.target.value)}
-              className="px-2.5 py-2 text-xs border border-slate-300 rounded-md bg-white"
-            >
-              {orgSummary?.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+              <select
+                value={expBranchId || orgSummary?.branches[0]?.id || ''}
+                onChange={(e) => setExpBranchId(e.target.value)}
+                className="px-2.5 py-2 text-xs border border-slate-300 rounded-md bg-white"
+              >
+                {orgSummary.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="px-2.5 py-2 text-xs border border-slate-200 rounded-md bg-slate-50 text-slate-700 font-medium truncate">
+                {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+              </div>
+            )}
             <input value={expCat} onChange={(e) => setExpCat(e.target.value)} className="px-2.5 py-2 text-xs border border-slate-300 rounded-md" />
             <input type="number" min={1} value={expAmount} onChange={(e) => setExpAmount(Number(e.target.value))} className="px-2.5 py-2 text-xs border border-slate-300 rounded-md font-mono" />
             <input required placeholder="Expense description" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} className="px-2.5 py-2 text-xs border border-slate-300 rounded-md" />

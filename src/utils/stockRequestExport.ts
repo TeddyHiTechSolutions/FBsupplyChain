@@ -14,6 +14,8 @@ export interface StockItemRequestItem {
   unit_price: number;
   total_price: number;
   notes?: string | null;
+  category_name?: string | null;
+  available_qty?: number | null;
 }
 
 export interface StockItemRequestRecord {
@@ -52,6 +54,29 @@ export interface StockItemRequestRecord {
     actor_name?: string | null;
     details_json?: string | null;
     created_at: string;
+  }>;
+  approvalActions?: Array<{
+    id: string;
+    stage: number;
+    user_id?: string | null;
+    user_name?: string | null;
+    action: string;
+    comments?: string | null;
+    previous_status?: string | null;
+    new_status?: string | null;
+    acted_at: string;
+  }>;
+  stockTransactions?: Array<{
+    id: string;
+    tx_number: string;
+    tx_type: string;
+    notes?: string | null;
+    posted_at: string;
+    posted_by_name?: string | null;
+    warehouse_name?: string | null;
+    line_count: number;
+    total_units: number;
+    total_cost: number;
   }>;
 }
 

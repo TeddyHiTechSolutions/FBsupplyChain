@@ -440,13 +440,19 @@ export function OpticalCatalogPricingTab({ onPrintDoc }: { onPrintDoc: (doc: Pri
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Branch Scope</label>
-                <select value={pBranchId} onChange={(e) => setPBranchId(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
-                  <option value="">All Branches</option>
-                  {orgSummary?.branches.map((b) => (
-                    <option key={b.id} value={b.id}>{b.code}</option>
-                  ))}
-                </select>
+                <label className="block text-[11px] text-slate-600 mb-1">Facility Branch</label>
+                {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+                  <select value={pBranchId} onChange={(e) => setPBranchId(e.target.value)} className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs">
+                    <option value="">All Branches</option>
+                    {orgSummary.branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.code}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="w-full px-2 py-1.5 border border-slate-200 rounded bg-slate-50 text-slate-800 text-xs font-medium truncate">
+                    {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Price Tier</label>

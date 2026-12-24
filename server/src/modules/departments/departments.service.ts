@@ -6,7 +6,7 @@ import { AppError } from '../../middleware/errorHandler.ts';
 import { postBalancedJournal } from '../finance/finance.service.ts';
 import { isExpiredDate, issueStockFEFOAtomic, receiveStockAtomic } from '../inventory/inventory.service.ts';
 
-const EXCLUDED_DEPT_TYPES = new Set(['OPTICAL', 'OPTICAL_SHOP', 'OPTICAL_WORKSHOP', 'PHARMACY']);
+export const EXCLUDED_DEPT_TYPES = new Set(['OPTICAL', 'OPTICAL_SHOP', 'OPTICAL_WORKSHOP', 'PHARMACY']);
 const EXCLUDED_WH_TYPES = new Set(['OPTICAL_SHOP', 'PHARMACY', 'WORKSHOP']);
 
 export interface DeptRow {
@@ -109,7 +109,7 @@ function assertEligibleBranchWarehouse(auth: AuthContext, warehouseId: string, e
   return wh;
 }
 
-function upsertBalanceAndCreditBatchAtomic(params: {
+export function upsertBalanceAndCreditBatchAtomic(params: {
   organizationId: string;
   branchId: string;
   departmentId: string;

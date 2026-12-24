@@ -8,13 +8,13 @@ export function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
 
   // Login state
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
+  const [loginEmail, setLoginEmail] = useState('teddyhitech@gmail.com');
+  const [loginPassword, setLoginPassword] = useState('Admin1234!');
 
   // First-run bootstrap state
-  const [orgName, setOrgName] = useState('Horizon Vision Eye Hospital Network');
-  const [orgCode, setOrgCode] = useState('HVE-GRP');
-  const [currency, setCurrency] = useState('USD');
+  const [orgName, setOrgName] = useState('Fitsum Birhan');
+  const [orgCode, setOrgCode] = useState('FB-EYE');
+  const [currency, setCurrency] = useState('ETB');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -86,16 +86,19 @@ export function AuthPage() {
             />
             <circle cx="16" cy="16" r="3.5" fill="#FFFFFF" />
           </svg>
-          <span className="text-lg font-bold tracking-tight">OptiCare Enterprise ERP</span>
+          <span className="text-lg font-bold tracking-tight">Fitsum Birhan Specialized Eye Hospital</span>
         </div>
 
         <div className="relative z-10 max-w-lg space-y-4">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-blue-500/20 text-blue-200 text-xs font-semibold">
+            <span>Mekelle Main Branch</span>
+          </div>
           <h1 className="text-3xl font-bold leading-tight text-balance">
-            Unified Ophthalmology Supply Chain, Pharmacy, Optical & Workshop Operations
+            Comprehensive Ophthalmology Supply Chain, Pharmacy, Optical & Workshop Operations
           </h1>
           <p className="text-sm text-slate-200 leading-relaxed">
-            Multi-branch surgical inventory control with strict FEFO batch traceability, three-way procurement matching,
-            in-transit inter-branch transfers, optical prescription management, and double-entry financial accounting.
+            Mekelle Main Branch surgical inventory control with strict FEFO batch traceability, three-way procurement matching,
+            centralized department stock requests, optical lens lab integration, and double-entry financial accounting.
           </p>
           <div className="pt-2 flex items-center gap-4 text-xs text-slate-300">
             <span>Multi-Tenant Isolation</span>
@@ -253,6 +256,26 @@ export function AuthPage() {
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded text-xs text-red-700 font-medium">{error}</div>
               )}
+
+              <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-md text-xs text-blue-900 space-y-1.5">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>Demo Administrator Account</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginEmail('teddyhitech@gmail.com');
+                      setLoginPassword('Admin1234!');
+                    }}
+                    className="text-[11px] px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium transition-colors"
+                  >
+                    Auto-Fill
+                  </button>
+                </div>
+                <div className="text-slate-600 space-y-0.5 font-mono text-[11px]">
+                  <div>Email: <span className="text-slate-900 font-semibold">teddyhitech@gmail.com</span></div>
+                  <div>Password: <span className="text-slate-900 font-semibold">Admin1234!</span></div>
+                </div>
+              </div>
 
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>

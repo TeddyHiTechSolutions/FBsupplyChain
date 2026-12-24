@@ -168,7 +168,7 @@ export function DepartmentsPage() {
       label: 'Dashboard & Alerts',
       badge: (dashboardQ.data?.kpis.lowStockCount || 0) + (dashboardQ.data?.kpis.expiredBatchQty ? 1 : 0) || undefined,
     },
-    { id: 'ITEM_REQUESTS', label: 'Item Requests' },
+    { id: 'ITEM_REQUESTS', label: 'Stock Item Requests' },
     { id: 'STOCK', label: 'Stock, Batches & Min/Max' },
     {
       id: 'BATCH_TRACKING',
@@ -198,8 +198,8 @@ export function DepartmentsPage() {
           <h1 className="text-xl font-bold text-slate-900">Department Portal &amp; Inventory Management</h1>
           <p className="text-xs text-slate-600 mt-0.5">
             {user && !user.isSuperAdmin && user.hasOrgWideDepartmentAccess === false
-              ? 'Isolated department workspace — access is strictly confined to your assigned department records'
-              : 'Sub-store stock control and store item requests for Cataract OT, Retina, Glaucoma, OPD, CSSD & Surgical Suites'}
+              ? 'Isolated department workspace — submit Stock Item Requests to the Central Main Store and track only your department records'
+              : 'Departmental sub-stores and Stock Item Requests to the Central Main Store across all approved departments'}
           </p>
         </div>
 

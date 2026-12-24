@@ -5,6 +5,7 @@ import { seedOpticalSuiteData } from '../../database/seedOphthalmology.ts';
 import { recordAudit } from '../../middleware/audit.ts';
 import { assertBranchAccess, assertWarehouseAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 import { receiveStockAtomic } from '../inventory/inventory.service.ts';
 import { ensureUniqueSku, resolveAndValidateProductCode } from '../products/categoryCode.service.ts';
 import {
@@ -891,9 +892,8 @@ router.post('/prescriptions', requirePermission('optical:write', 'optical:rx_wri
     const now = nowIso();
     const canVerify =
       req.auth!.isSuperAdmin ||
-      req.auth!.permissions.includes('*') ||
-      req.auth!.permissions.includes('optical:rx_verify') ||
-      req.auth!.permissions.includes('optical:write');
+      hasPermissionMatch(req.auth!.permissions, 'optical:rx_verify') ||
+      hasPermissionMatch(req.auth!.permissions, 'optical:write');
     const verified = body.verifyNow && canVerify;
 
     execute(

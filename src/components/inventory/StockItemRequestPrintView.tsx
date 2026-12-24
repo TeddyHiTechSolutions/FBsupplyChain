@@ -49,7 +49,7 @@ export function StockItemRequestPrintView({
   onIssue,
   busy = false,
 }: StockItemRequestPrintViewProps) {
-  const { orgSummary, can } = useAuth();
+  const { user, orgSummary, can } = useAuth();
   const org = orgSummary?.organization;
   const currency = request.currency || org?.currency || 'USD';
   const items = request.items || [];
@@ -61,23 +61,29 @@ export function StockItemRequestPrintView({
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [issueOpen, setIssueOpen] = useState(false);
   const [exportError, setExportError] = useState('');
+
+  const hasCentralOversight = Boolean(user?.isSuperAdmin || user?.hasOrgWideDepartmentAccess !== false);
 
   const canEdit =
     (request.status === 'DRAFT' || request.status === 'REJECTED' || request.status === 'SUBMITTED') &&
-    can('inventory:write', 'departments:write', 'warehouses:write');
+    can('stock_requests:update', 'stock_requests:create', 'departments:write', 'inventory:write', 'warehouses:write');
   const canSubmit =
     (request.status === 'DRAFT' || request.status === 'REJECTED') &&
-    can('inventory:write', 'departments:write', 'warehouses:write');
+    can('stock_requests:update', 'stock_requests:create', 'departments:write', 'inventory:write', 'warehouses:write');
   const canApprove =
+    hasCentralOversight &&
     (request.status === 'SUBMITTED' || request.status === 'DRAFT') &&
-    can('inventory:approve', 'departments:approve', 'approvals:act', 'transfers:approve');
+    can('stock_requests:approve', 'departments:approve', 'inventory:approve', 'approvals:approve', 'approvals:act', 'transfers:approve');
   const canReject =
+    hasCentralOversight &&
     request.status === 'SUBMITTED' &&
-    can('inventory:approve', 'departments:approve', 'approvals:act', 'transfers:approve');
+    can('stock_requests:reject', 'stock_requests:approve', 'departments:reject', 'departments:approve', 'inventory:approve', 'approvals:reject', 'approvals:act', 'transfers:approve');
   const canIssue =
+    hasCentralOversight &&
     request.status === 'APPROVED' &&
-    can('inventory:write', 'departments:issue', 'warehouses:write');
+    can('stock_requests:issue', 'departments:issue', 'inventory:issue', 'inventory:write', 'warehouses:write');
 
   const handleExportPdf = () => {
     setExportError('');
@@ -175,11 +181,11 @@ export function StockItemRequestPrintView({
             <button
               type="button"
               disabled={busy}
-              onClick={onIssue}
+              onClick={() => setIssueOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-800 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 disabled:opacity-50"
             >
               <PackageCheck className="w-3.5 h-3.5" />
-              Mark Issued
+              Issue &amp; Deduct Stock
             </button>
           )}
 
@@ -457,6 +463,82 @@ export function StockItemRequestPrintView({
         </article>
       </div>
 
+      {/* Stock Issue Transactions (Hidden when printing) */}
+      {request.stockTransactions && request.stockTransactions.length > 0 && (
+        <section className="print:hidden bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-4 py-2.5 bg-blue-50/70 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-blue-950">Central Main Store Stock Issue Transactions</h3>
+            <span className="text-[11px] text-blue-800 tabular-nums">{request.stockTransactions.length} posted</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-4 py-2 text-left font-medium">Stock Tx #</th>
+                  <th className="px-4 py-2 text-left font-medium">Issuing Store</th>
+                  <th className="px-4 py-2 text-right font-medium">Lines</th>
+                  <th className="px-4 py-2 text-right font-medium">Units Deducted</th>
+                  <th className="px-4 py-2 text-right font-medium">Total Cost</th>
+                  <th className="px-4 py-2 text-left font-medium">Issued By</th>
+                  <th className="px-4 py-2 text-left font-medium">Posted At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {request.stockTransactions.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-slate-50/60">
+                    <td className="px-4 py-2 font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">{tx.tx_number}</td>
+                    <td className="px-4 py-2 text-slate-700">{tx.warehouse_name || 'Central Main Store'}</td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums">{tx.line_count}</td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums">{formatQty(Number(tx.total_units || 0))}</td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold text-slate-900">
+                      {formatMoney(Number(tx.total_cost || 0), currency)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-700 whitespace-nowrap">{tx.posted_by_name || 'Store Staff'}</td>
+                    <td className="px-4 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                      {tx.posted_at.slice(0, 19).replace('T', ' ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Approval Records (Hidden when printing) */}
+      {request.approvalActions && request.approvalActions.length > 0 && (
+        <section className="print:hidden bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-4 py-2.5 bg-emerald-50/60 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-emerald-950">Approval Records</h3>
+            <span className="text-[11px] text-emerald-800 tabular-nums">{request.approvalActions.length} actions</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-4 py-2 text-left font-medium">Timestamp</th>
+                  <th className="px-4 py-2 text-left font-medium">Decision</th>
+                  <th className="px-4 py-2 text-left font-medium">Approver</th>
+                  <th className="px-4 py-2 text-left font-medium">Comments</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {request.approvalActions.map((act) => (
+                  <tr key={act.id} className="hover:bg-slate-50/60">
+                    <td className="px-4 py-2 font-mono text-[11px] text-slate-600 whitespace-nowrap tabular-nums">
+                      {act.acted_at.slice(0, 19).replace('T', ' ')}
+                    </td>
+                    <td className="px-4 py-2 font-mono text-[11px] font-semibold text-slate-800">{act.action}</td>
+                    <td className="px-4 py-2 text-slate-700 whitespace-nowrap">{act.user_name || 'Approver'}</td>
+                    <td className="px-4 py-2 text-slate-600">{act.comments || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Audit History (Hidden when printing) */}
       {request.auditLogs && request.auditLogs.length > 0 && (
         <section className="print:hidden bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -544,6 +626,40 @@ export function StockItemRequestPrintView({
                 className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 rounded-md hover:bg-red-700 disabled:opacity-50"
               >
                 Confirm Rejection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Issue Stock Confirmation Modal */}
+      {issueOpen && onIssue && (
+        <div className="print:hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-5 space-y-4">
+            <h3 className="text-sm font-semibold text-slate-900">Issue Items from Central Main Store?</h3>
+            <p className="text-xs text-slate-600">
+              Confirming issue for <span className="font-mono font-semibold">{request.request_number}</span> ({items.length}{' '}
+              line{items.length === 1 ? '' : 's'}) will automatically deduct catalog-linked items from{' '}
+              <span className="font-semibold text-slate-900">{request.warehouse_name || 'Central Main Store'}</span> using FEFO
+              and record the issue against <span className="font-semibold text-slate-900">{request.department_name}</span>.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIssueOpen(false)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setIssueOpen(false);
+                  onIssue();
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50"
+              >
+                Confirm Issue &amp; Update Stock
               </button>
             </div>
           </div>

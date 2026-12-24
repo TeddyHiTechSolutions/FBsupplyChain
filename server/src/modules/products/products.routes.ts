@@ -4,6 +4,7 @@ import { execute, newId, nowIso, queryAll, queryOne, withTransaction } from '../
 import { recordAudit } from '../../middleware/audit.ts';
 import { requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 import {
   backfillDefaultCategoryRanges,
   computeCategoryStats,
@@ -99,7 +100,19 @@ function validateCategoryPayload(body: z.infer<typeof categoryBaseSchema>) {
 // Product Category Management & Code Range Configuration
 // ---------------------------------------------------------------------------
 
-router.get('/categories', (req, res) => {
+const CATALOG_READ_PERMS = [
+  'products:read',
+  'inventory:read',
+  'warehouses:read',
+  'optical:read',
+  'pharmacy:read',
+  'procurement:read',
+  'workshop:read',
+  'departments:read',
+  'stock_requests:read',
+] as const;
+
+router.get('/categories', requirePermission(...CATALOG_READ_PERMS), (req, res) => {
   const orgId = req.auth!.organizationId;
   const includeInactive = String(req.query.includeInactive || 'true') !== 'false';
   const categories = listEnrichedCategories(orgId, { includeInactive });
@@ -109,7 +122,7 @@ router.get('/categories', (req, res) => {
   });
 });
 
-router.get('/categories/:id/next-code', (req, res, next) => {
+router.get('/categories/:id/next-code', requirePermission(...CATEGORY_WRITE_PERMS, 'products:read', 'inventory:read'), (req, res, next) => {
   try {
     const info = peekNextProductCode(req.auth!.organizationId, req.params.id);
     res.json(info);
@@ -445,7 +458,7 @@ router.delete('/categories/:id', requirePermission(...CATEGORY_WRITE_PERMS), (re
 // Product Catalog & Creation (with Atomic Auto-Code Generation)
 // ---------------------------------------------------------------------------
 
-router.get('/catalog', (req, res) => {
+router.get('/catalog', requirePermission(...CATALOG_READ_PERMS), (req, res) => {
   const orgId = req.auth!.organizationId;
   const search = String(req.query.search || '').trim();
   const categoryId = String(req.query.categoryId || '').trim();
@@ -474,7 +487,13 @@ router.get('/catalog', (req, res) => {
   const products = queryAll(sql, params);
   const categories = listEnrichedCategories(orgId, { includeInactive: true });
   const uoms = queryAll(`SELECT * FROM units_of_measure WHERE organization_id = ? ORDER BY code`, [orgId]);
-  const suppliers = queryAll(`SELECT * FROM suppliers WHERE organization_id = ? ORDER BY name`, [orgId]);
+  const canReadSuppliers =
+    req.auth!.isSuperAdmin ||
+    hasPermissionMatch(req.auth!.permissions, 'procurement:read') ||
+    hasPermissionMatch(req.auth!.permissions, 'suppliers:read');
+  const suppliers = canReadSuppliers
+    ? queryAll(`SELECT * FROM suppliers WHERE organization_id = ? ORDER BY name`, [orgId])
+    : [];
 
   res.json({ products, categories, uoms, suppliers });
 });

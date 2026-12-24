@@ -69,7 +69,7 @@ describe('Store Stock Item Request Form API & Workflow', () => {
       [viewerId, orgId, now],
     );
 
-    const b = queryOne<{ id: string }>(`SELECT id FROM branches WHERE organization_id = ? LIMIT 1`, [orgId]);
+    const b = queryOne<{ id: string }>(`SELECT id FROM branches WHERE organization_id = ? ORDER BY is_head_office DESC LIMIT 1`, [orgId]);
     const d = queryOne<{ id: string }>(`SELECT id FROM departments WHERE organization_id = ? LIMIT 1`, [orgId]);
     const w = queryOne<{ id: string }>(`SELECT id FROM warehouses WHERE organization_id = ? LIMIT 1`, [orgId]);
     const p = queryOne<{ id: string }>(`SELECT id FROM products WHERE organization_id = ? ORDER BY product_code ASC LIMIT 1`, [orgId]);
@@ -455,12 +455,9 @@ describe('Store Stock Item Request Form API & Workflow', () => {
     expect(subA.status).toBe(200);
     expect(subA.json.request.status).toBe('SUBMITTED');
 
-    // Dept B still cannot see Dept A's approval request in /api/approvals
+    // Dept B is denied access to the org-wide approval engine endpoint
     const approvalsB = await api('/api/approvals', { token: userB.token });
-    expect(approvalsB.status).toBe(200);
-    expect(
-      approvalsB.json.requests.some((ar: { reference_id: string }) => ar.reference_id === reqAId),
-    ).toBe(false);
+    expect(approvalsB.status).toBe(403);
 
     // Store Manager CAN view, approve, and inspect auditLogs
     const storeList = await api('/api/inventory/stock-requests', { token: storeMgr.token });
@@ -479,5 +476,287 @@ describe('Store Stock Item Request Form API & Workflow', () => {
       [orgId, userA.id],
     );
     expect((isoAudit?.cnt ?? 0) >= 1).toBe(true);
+  });
+
+  it('deducts Central Main Store FEFO stock, credits department sub-store, records history, and blocks self-issue on catalog requests', async () => {
+    const now = nowIso();
+    // Pick a clinical (non-excluded) department and a product with sufficient non-expired batch stock
+    const dept = queryOne<{ id: string; branch_id: string; name: string }>(
+      `SELECT id, branch_id, name FROM departments
+       WHERE organization_id = ? AND UPPER(dept_type) NOT IN ('OPTICAL', 'OPTICAL_SHOP', 'OPTICAL_WORKSHOP', 'PHARMACY')
+       ORDER BY code ASC LIMIT 1`,
+      [orgId],
+    )!;
+    const batchRow = queryOne<{ warehouse_id: string; product_id: string; qty_on_hand: number; qty_reserved: number }>(
+      `SELECT pb.warehouse_id, pb.product_id, pb.qty_on_hand, pb.qty_reserved
+       FROM product_batches pb
+       JOIN stock_balances sb ON sb.warehouse_id = pb.warehouse_id AND sb.product_id = pb.product_id
+       WHERE pb.organization_id = ? AND (pb.qty_on_hand - pb.qty_reserved) >= 10
+         AND (pb.expiry_date IS NULL OR pb.expiry_date >= ?)
+       ORDER BY pb.qty_on_hand DESC LIMIT 1`,
+      [orgId, now.slice(0, 10)],
+    )!;
+    expect(batchRow).toBeTruthy();
+
+    const whBefore = queryOne<{ qty_on_hand: number }>(
+      `SELECT qty_on_hand FROM stock_balances WHERE warehouse_id = ? AND product_id = ?`,
+      [batchRow.warehouse_id, batchRow.product_id],
+    )!.qty_on_hand;
+    const deptBefore = queryOne<{ qty_on_hand: number }>(
+      `SELECT qty_on_hand FROM department_stock_balances WHERE department_id = ? AND product_id = ?`,
+      [dept.id, batchRow.product_id],
+    )?.qty_on_hand ?? 0;
+
+    // 1. Create & submit a catalog-linked request for 3 units
+    const createRes = await api('/api/inventory/stock-requests', {
+      method: 'POST',
+      body: {
+        branchId: dept.branch_id,
+        warehouseId: batchRow.warehouse_id,
+        departmentId: dept.id,
+        submitImmediately: true,
+        items: [
+          {
+            productId: batchRow.product_id,
+            itemCode: 'CAT-TEST',
+            itemDescription: 'Catalog Issued Item',
+            uom: 'UNIT',
+            qty: 3,
+          },
+        ],
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const reqId = createRes.json.request.id;
+
+    // 2. Department-scoped user (even with inventory:write / departments:approve) CANNOT approve or issue
+    const selfRoleId = newId('role');
+    execute(
+      `INSERT INTO roles (id, organization_id, code, name, permissions_json, is_system, created_at, updated_at)
+       VALUES (?, ?, 'DEPT_MGR_TEST', 'Dept Mgr Test', ?, 0, ?, ?)`,
+      [selfRoleId, orgId, JSON.stringify(['departments:read', 'departments:write', 'departments:approve', 'departments:issue', 'inventory:read', 'inventory:write']), now, now],
+    );
+    const deptMgrId = newId('usr');
+    execute(
+      `INSERT INTO users (id, organization_id, email, full_name, password_hash, role_code, is_super_admin, status, created_at)
+       VALUES (?, ?, 'deptmgr.iso@test.org', 'Dept Self Mgr', 'hashed', 'DEPT_MGR_TEST', 0, 'ACTIVE', ?)`,
+      [deptMgrId, orgId, now],
+    );
+    execute(`INSERT INTO user_branch_access (user_id, branch_id) VALUES (?, ?)`, [deptMgrId, dept.branch_id]);
+    execute(`INSERT INTO user_department_access (user_id, department_id, can_request, can_manage, assigned_at) VALUES (?, ?, 1, 1, ?)`, [deptMgrId, dept.id, now]);
+    const deptMgrToken = jwt.sign({ sub: deptMgrId, orgId, role: 'DEPT_MGR_TEST', type: 'access' }, env.jwtAccessSecret, { expiresIn: '1h' });
+
+    const selfApprove = await api(`/api/inventory/stock-requests/${reqId}/approve`, { method: 'POST', token: deptMgrToken });
+    expect(selfApprove.status).toBe(403);
+
+    // 3. Central approval succeeds and records approval action
+    const approveRes = await api(`/api/inventory/stock-requests/${reqId}/approve`, {
+      method: 'POST',
+      body: { comments: 'Approved by Central Store' },
+    });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.json.request.approvalActions.length).toBeGreaterThanOrEqual(1);
+
+    // Department-scoped user still cannot self-issue
+    const selfIssue = await api(`/api/inventory/stock-requests/${reqId}/issue`, { method: 'POST', token: deptMgrToken });
+    expect(selfIssue.status).toBe(403);
+
+    // 4. Issuing deducts Central Main Store balance and credits requesting department atomically
+    const issueRes = await api(`/api/inventory/stock-requests/${reqId}/issue`, {
+      method: 'POST',
+      body: { notes: 'Dispatched via store counter' },
+    });
+    expect(issueRes.status).toBe(200);
+    expect(issueRes.json.issueSummary.stockTxNumber).toBeTruthy();
+    expect(issueRes.json.request.stockTransactions).toHaveLength(1);
+    expect(issueRes.json.request.stockTransactions[0].total_units).toBeCloseTo(3, 3);
+
+    const whAfter = queryOne<{ qty_on_hand: number }>(
+      `SELECT qty_on_hand FROM stock_balances WHERE warehouse_id = ? AND product_id = ?`,
+      [batchRow.warehouse_id, batchRow.product_id],
+    )!.qty_on_hand;
+    const deptAfter = queryOne<{ qty_on_hand: number }>(
+      `SELECT qty_on_hand FROM department_stock_balances WHERE department_id = ? AND product_id = ?`,
+      [dept.id, batchRow.product_id],
+    )!.qty_on_hand;
+    const deptLedger = queryOne<{ qty_delta: number; tx_type: string; reference_type: string }>(
+      `SELECT qty_delta, tx_type, reference_type FROM department_stock_ledger
+       WHERE department_id = ? AND product_id = ? AND reference_id = ?`,
+      [dept.id, batchRow.product_id, reqId],
+    );
+
+    expect(whAfter).toBeCloseTo(whBefore - 3, 3);
+    expect(deptAfter).toBeCloseTo(deptBefore + 3, 3);
+    expect(deptLedger?.tx_type).toBe('RECEIPT_FROM_WH');
+    expect(deptLedger?.reference_type).toBe('STOCK_ITEM_REQUEST');
+    expect(deptLedger?.qty_delta).toBeCloseTo(3, 3);
+
+    // 5. Insufficient stock blocks issue atomically and leaves request APPROVED
+    const tooBig = await api('/api/inventory/stock-requests', {
+      method: 'POST',
+      body: {
+        branchId: dept.branch_id,
+        warehouseId: batchRow.warehouse_id,
+        departmentId: dept.id,
+        submitImmediately: true,
+        items: [
+          {
+            productId: batchRow.product_id,
+            itemCode: 'CAT-BIG',
+            itemDescription: 'Excess Quantity Item',
+            uom: 'UNIT',
+            qty: 999999,
+          },
+        ],
+      },
+    });
+    expect(tooBig.status).toBe(201);
+    const bigId = tooBig.json.request.id;
+    expect((await api(`/api/inventory/stock-requests/${bigId}/approve`, { method: 'POST' })).status).toBe(200);
+    const failIssue = await api(`/api/inventory/stock-requests/${bigId}/issue`, { method: 'POST' });
+    expect(failIssue.status).toBe(409);
+    const stillApproved = await api(`/api/inventory/stock-requests/${bigId}`);
+    expect(stillApproved.json.request.status).toBe('APPROVED');
+  });
+
+  it('provides non-incrementing auto Request No. preview and searchable, category-filterable item lookup with live available stock', async () => {
+    const now = nowIso();
+    // 1. Preview next number twice -> identical and non-incrementing
+    const p1 = await api(`/api/inventory/stock-requests/next-number?branchId=${branchId}`);
+    expect(p1.status).toBe(200);
+    expect(p1.json.nextRequestNumber).toMatch(/-SIR-\d{4}-\d{5}$/);
+    const p2 = await api(`/api/inventory/stock-requests/next-number?branchId=${branchId}`);
+    expect(p2.status).toBe(200);
+    expect(p2.json.nextRequestNumber).toBe(p1.json.nextRequestNumber);
+
+    // 2. Client-supplied requestNumber is ignored; server assigns the previewed unique number
+    const created = await api('/api/inventory/stock-requests', {
+      method: 'POST',
+      body: {
+        branchId,
+        warehouseId,
+        departmentId,
+        requestNumber: 'MANUAL-OVERRIDE-999',
+        items: [
+          {
+            productId: medicineProductId,
+            itemCode: 'IGNORED',
+            itemDescription: 'Preview Check Item',
+            uom: 'UNIT',
+            qty: 1,
+          },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.json.request.request_number).toBe(p1.json.nextRequestNumber);
+    expect(created.json.request.request_number).not.toBe('MANUAL-OVERRIDE-999');
+
+    // Preview advances after save
+    const p3 = await api(`/api/inventory/stock-requests/next-number?branchId=${branchId}`);
+    expect(p3.status).toBe(200);
+    expect(p3.json.nextRequestNumber).not.toBe(p1.json.nextRequestNumber);
+
+    // Loaded detail includes category_name and available_qty
+    expect(created.json.request.items[0].category_name).toBeTruthy();
+    expect(typeof created.json.request.items[0].available_qty).toBe('number');
+
+    // 3. Item lookup: pagination, category filtering, code & multi-word name search
+    const page1 = await api(`/api/inventory/stock-requests/item-lookup?branchId=${branchId}&warehouseId=${warehouseId}&limit=3&offset=0`);
+    expect(page1.status).toBe(200);
+    expect(page1.json.items.length).toBeLessThanOrEqual(3);
+    expect(page1.json.total).toBeGreaterThan(3);
+    expect(page1.json.hasMore).toBe(true);
+    expect(page1.json.warehouse?.id).toBe(warehouseId);
+
+    const page2 = await api(`/api/inventory/stock-requests/item-lookup?branchId=${branchId}&warehouseId=${warehouseId}&limit=3&offset=3`);
+    expect(page2.status).toBe(200);
+    const page1Ids = new Set(page1.json.items.map((i: { id: string }) => i.id));
+    expect(page2.json.items.every((i: { id: string }) => !page1Ids.has(i.id))).toBe(true);
+
+    const sampleProd = queryOne<{ id: string; product_code: string; name: string; category_id: string }>(
+      `SELECT id, product_code, name, category_id FROM products WHERE id = ?`,
+      [medicineProductId],
+    )!;
+
+    // Filter by categoryId
+    const byCat = await api(
+      `/api/inventory/stock-requests/item-lookup?categoryId=${sampleProd.category_id}&warehouseId=${warehouseId}&limit=50`,
+    );
+    expect(byCat.status).toBe(200);
+    expect(byCat.json.items.length).toBeGreaterThan(0);
+    expect(byCat.json.items.every((i: { categoryId: string }) => i.categoryId === sampleProd.category_id)).toBe(true);
+
+    // Exact code search ranks sample product first
+    const byCode = await api(
+      `/api/inventory/stock-requests/item-lookup?search=${encodeURIComponent(sampleProd.product_code)}&warehouseId=${warehouseId}`,
+    );
+    expect(byCode.status).toBe(200);
+    expect(byCode.json.items[0]?.id).toBe(sampleProd.id);
+
+    // Multi-word name search matches
+    const nameWords = sampleProd.name.split(/\s+/).filter((w) => w.length >= 2).slice(0, 2);
+    if (nameWords.length > 0) {
+      const byName = await api(
+        `/api/inventory/stock-requests/item-lookup?search=${encodeURIComponent(nameWords.join(' '))}&categoryId=${sampleProd.category_id}&warehouseId=${warehouseId}`,
+      );
+      expect(byName.status).toBe(200);
+      expect(byName.json.items.some((i: { id: string }) => i.id === sampleProd.id)).toBe(true);
+    }
+
+    // 4. availableQty excludes reserved & expired batch stock
+    const expCatId = sampleProd.category_id;
+    const expProdId = newId('prod');
+    execute(
+      `INSERT INTO products (id, organization_id, category_id, product_code, sku, name, purchase_uom, issue_uom, standard_cost, selling_price, status, created_at)
+       VALUES (?, ?, ?, '9901', 'SKU-EXP-9901', 'Stock Check Eye Drop', 'BTL', 'BTL', 10, 15, 'ACTIVE', ?)`,
+      [expProdId, orgId, expCatId, now],
+    );
+    execute(
+      `INSERT INTO stock_balances (id, organization_id, branch_id, warehouse_id, product_id, qty_on_hand, qty_reserved, avg_unit_cost, updated_at)
+       VALUES (?, ?, ?, ?, ?, 20, 3, 12.5, ?)`,
+      [newId('sb'), orgId, branchId, warehouseId, expProdId, now],
+    );
+    execute(
+      `INSERT INTO product_batches (id, organization_id, branch_id, warehouse_id, product_id, batch_number, expiry_date, qty_on_hand, qty_reserved, unit_cost, received_at)
+       VALUES (?, ?, ?, ?, ?, 'EXP-OLD', '2020-01-01', 5, 0, 12.5, ?)`,
+      [newId('pb'), orgId, branchId, warehouseId, expProdId, now],
+    );
+    execute(
+      `INSERT INTO product_batches (id, organization_id, branch_id, warehouse_id, product_id, batch_number, expiry_date, qty_on_hand, qty_reserved, unit_cost, received_at)
+       VALUES (?, ?, ?, ?, ?, 'FRESH-1', '2030-01-01', 15, 3, 12.5, ?)`,
+      [newId('pb'), orgId, branchId, warehouseId, expProdId, now],
+    );
+
+    const stockRes = await api(
+      `/api/inventory/stock-requests/item-lookup?search=9901&warehouseId=${warehouseId}`,
+    );
+    expect(stockRes.status).toBe(200);
+    const found = stockRes.json.items.find((i: { id: string }) => i.id === expProdId);
+    expect(found).toBeTruthy();
+    // 20 on hand - 3 reserved - 5 expired = 12 available
+    expect(found.availableQty).toBeCloseTo(12, 3);
+    expect(found.unitPrice).toBeCloseTo(12.5, 2);
+
+    // 5. Department-scoped user with departments:read can call item-lookup and next-number
+    const deptReaderId = newId('usr');
+    execute(
+      `INSERT INTO users (id, organization_id, email, full_name, password_hash, role_code, is_super_admin, status, created_at)
+       VALUES (?, ?, 'deptlookup@test.org', 'Dept Lookup User', 'hashed', 'DEPT_STAFF', 0, 'ACTIVE', ?)`,
+      [deptReaderId, orgId, now],
+    );
+    execute(`INSERT INTO user_branch_access (user_id, branch_id) VALUES (?, ?)`, [deptReaderId, branchId]);
+    execute(
+      `INSERT INTO user_department_access (user_id, department_id, can_request, can_manage, assigned_at)
+       VALUES (?, ?, 1, 0, ?)`,
+      [deptReaderId, departmentId, now],
+    );
+    const deptReaderToken = jwt.sign(
+      { sub: deptReaderId, orgId, role: 'DEPT_STAFF', type: 'access' },
+      env.jwtAccessSecret,
+      { expiresIn: '1h' },
+    );
+    expect((await api('/api/inventory/stock-requests/next-number', { token: deptReaderToken })).status).toBe(200);
+    expect((await api('/api/inventory/stock-requests/item-lookup?search=9901', { token: deptReaderToken })).status).toBe(200);
   });
 });

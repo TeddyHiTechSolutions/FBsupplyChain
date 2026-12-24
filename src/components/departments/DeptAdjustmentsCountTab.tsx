@@ -43,11 +43,9 @@ interface CountLineDraft {
 }
 
 export function DeptAdjustmentsCountTab({ department, stockItems, catalog = [], onNotify }: Props) {
-  const { user } = useAuth();
+  const { can } = useAuth();
   const qc = useQueryClient();
-  const canApprove = Boolean(
-    user?.isSuperAdmin || user?.permissions.includes('*') || user?.permissions.includes('departments:approve'),
-  );
+  const canApprove = can('departments:approve');
 
   // Adjustment request state
   const [adjProdId, setAdjProdId] = useState('');
@@ -650,7 +648,7 @@ export function DeptAdjustmentsCountTab({ department, stockItems, catalog = [], 
             type="text"
             value={countNotes}
             onChange={(e) => setCountNotes(e.target.value)}
-            placeholder="Cycle count notes (e.g., Weekly Cataract Suite IOL & OVD audit)"
+            placeholder="Cycle count notes (e.g., Weekly OR IOL & OVD audit)"
             className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-md"
           />
           <div className="flex items-center gap-3">

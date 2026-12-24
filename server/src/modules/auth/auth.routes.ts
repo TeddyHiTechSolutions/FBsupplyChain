@@ -10,6 +10,7 @@ import { ensureStandardDepartmentsAndHeads } from '../../database/departmentHead
 import { recordAudit } from '../../middleware/audit.ts';
 import { loadUserAuthContext, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 
 const router = Router();
 
@@ -251,7 +252,7 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // 7. Users & RBAC Management
-router.get('/roles', requireAuth, (req, res) => {
+router.get('/roles', requireAuth, requirePermission('roles:read', 'users:read'), (req, res) => {
   const roles = queryAll(
     `SELECT id, code, name, permissions_json FROM roles WHERE organization_id = ? ORDER BY name`,
     [req.auth!.organizationId],
@@ -259,7 +260,7 @@ router.get('/roles', requireAuth, (req, res) => {
   res.json({ roles });
 });
 
-router.get('/users', requireAuth, requirePermission('users:read', 'org:read'), (req, res) => {
+router.get('/users', requireAuth, requirePermission('users:read', 'roles:read'), (req, res) => {
   const users = queryAll<{
     id: string;
     email: string;
@@ -293,20 +294,20 @@ router.post('/users', requireAuth, requirePermission('users:create', 'users:mana
     const body = createUserSchema.parse(req.body);
     const orgId = req.auth!.organizationId;
 
-    let assignedRoles: Array<{ id: string; code: string; name: string }> = [];
+    let assignedRoles: Array<{ id: string; code: string; name: string; permissions_json: string }> = [];
     if (body.roleIds && body.roleIds.length > 0) {
       const uniqueIds = Array.from(new Set(body.roleIds));
       const placeholders = uniqueIds.map(() => '?').join(', ');
-      assignedRoles = queryAll<{ id: string; code: string; name: string }>(
-        `SELECT id, code, name FROM roles WHERE organization_id = ? AND id IN (${placeholders})`,
+      assignedRoles = queryAll<{ id: string; code: string; name: string; permissions_json: string }>(
+        `SELECT id, code, name, permissions_json FROM roles WHERE organization_id = ? AND id IN (${placeholders})`,
         [orgId, ...uniqueIds],
       );
       if (assignedRoles.length !== uniqueIds.length) {
         throw new AppError(400, 'One or more selected roles are invalid for this organization', 'INVALID_ROLE');
       }
     } else if (body.roleCode) {
-      const roleRow = queryOne<{ id: string; code: string; name: string }>(
-        `SELECT id, code, name FROM roles WHERE organization_id = ? AND code = ?`,
+      const roleRow = queryOne<{ id: string; code: string; name: string; permissions_json: string }>(
+        `SELECT id, code, name, permissions_json FROM roles WHERE organization_id = ? AND code = ?`,
         [orgId, body.roleCode],
       );
       if (!roleRow) throw new AppError(400, 'Invalid role code', 'INVALID_ROLE');
@@ -318,6 +319,36 @@ router.post('/users', requireAuth, requirePermission('users:create', 'users:mana
     const assignsSuperAdmin = assignedRoles.some((r) => r.code === 'SUPER_ADMIN');
     if (assignsSuperAdmin && !req.auth!.isSuperAdmin) {
       throw new AppError(403, 'Only a Super Administrator can assign the Super Administrator role', 'FORBIDDEN');
+    }
+
+    // Prevent non-super-admins from assigning any role granting permissions they do not possess
+    if (!req.auth!.isSuperAdmin && !req.auth!.permissions.includes('*')) {
+      for (const r of assignedRoles) {
+        const rp = queryAll<{ permission_code: string }>(
+          `SELECT permission_code FROM role_permissions WHERE role_id = ?`,
+          [r.id],
+        ).map((x) => x.permission_code);
+        const rolePerms =
+          rp.length > 0
+            ? rp
+            : (() => {
+                try {
+                  return JSON.parse(r.permissions_json) as string[];
+                } catch {
+                  return [];
+                }
+              })();
+        const disallowed = rolePerms.filter(
+          (perm) => perm === '*' || !hasPermissionMatch(req.auth!.permissions, perm),
+        );
+        if (disallowed.length > 0) {
+          throw new AppError(
+            403,
+            `You cannot assign role "${r.name}" because it grants permissions you do not hold`,
+            'PRIVILEGE_ESCALATION_BLOCKED',
+          );
+        }
+      }
     }
 
     const primaryRoleCode = assignedRoles[0].code;
@@ -386,7 +417,7 @@ router.post('/users', requireAuth, requirePermission('users:create', 'users:mana
   }
 });
 
-router.get('/audit-logs', requireAuth, (req, res) => {
+router.get('/audit-logs', requireAuth, requirePermission('audit:read', 'roles:read', 'system_config:read'), (req, res) => {
   const logs = queryAll(
     `SELECT a.*, u.full_name AS actor_name
      FROM audit_logs a

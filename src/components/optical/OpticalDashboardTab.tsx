@@ -78,22 +78,28 @@ export function OpticalDashboardTab() {
       {/* Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <div>
-          <label className="block text-[11px] font-medium text-slate-600 mb-1">Branch Scope</label>
-          <select
-            value={branchId}
-            onChange={(e) => {
-              setBranchId(e.target.value);
-              setWarehouseId('');
-            }}
-            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
-          >
-            <option value="">All Hospital Branches</option>
-            {orgSummary?.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.code} · {b.name}
-              </option>
-            ))}
-          </select>
+          <label className="block text-[11px] font-medium text-slate-600 mb-1">Facility Branch</label>
+          {orgSummary?.branches && orgSummary.branches.length > 1 ? (
+            <select
+              value={branchId}
+              onChange={(e) => {
+                setBranchId(e.target.value);
+                setWarehouseId('');
+              }}
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">All Hospital Branches</option>
+              {orgSummary.branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.code} · {b.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-slate-50 text-slate-800 font-medium truncate">
+              {orgSummary?.branches[0]?.name || 'Mekelle Main Branch'}
+            </div>
+          )}
         </div>
         <div>
           <label className="block text-[11px] font-medium text-slate-600 mb-1">Optical Shop / Warehouse</label>

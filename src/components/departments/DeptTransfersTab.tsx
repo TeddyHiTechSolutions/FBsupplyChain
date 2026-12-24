@@ -36,11 +36,9 @@ export function DeptTransfersTab({
   onPrintDoc,
   onNotify,
 }: Props) {
-  const { user } = useAuth();
+  const { can } = useAuth();
   const qc = useQueryClient();
-  const canApprove = Boolean(
-    user?.isSuperAdmin || user?.permissions.includes('*') || user?.permissions.includes('departments:approve'),
-  );
+  const canApprove = can('departments:approve');
 
   // Dept-to-Dept transfer form
   const [fromDeptId, setFromDeptId] = useState(selectedDepartment?.id || departments[0]?.id || '');

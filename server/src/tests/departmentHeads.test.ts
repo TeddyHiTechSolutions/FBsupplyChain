@@ -97,6 +97,9 @@ describe('8 Standard Departments, Department Heads & Cross-Module Isolation', ()
       headUserIds.add(found!.head_user_id!);
     }
     expect(headUserIds.size).toBe(8);
+    expect(depts).toHaveLength(8);
+    const allowedCodes = new Set(STANDARD_DEPARTMENTS.map((s) => s.code));
+    expect(depts.every((d) => allowedCodes.has(d.code))).toBe(true);
 
     // Ensure no duplicate department codes in head office branch
     const headBranch = queryOne<{ id: string }>(

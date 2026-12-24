@@ -5,6 +5,7 @@ import { execute, newId, nowIso, queryAll, queryOne, withTransaction } from '../
 import { recordAudit } from '../../middleware/audit.ts';
 import { assertBranchAccess, requireAuth, requirePermission } from '../../middleware/auth.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
+import { hasPermissionMatch } from '../rbac/permissions.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -87,7 +88,7 @@ router.post('/branches', requirePermission('org:write'), (req, res, next) => {
   }
 });
 
-const DEPT_READ_PERMS = ['org:read', 'company_settings:read', 'system_config:read', 'departments:read'] as const;
+const DEPT_READ_PERMS = ['system_config:read', 'departments:read', 'stock_requests:read', 'org:read'] as const;
 const DEPT_ADMIN_PERMS = [
   'org:write',
   'system_config:manage',
@@ -611,6 +612,40 @@ router.put('/departments/:id/head', requirePermission(...DEPT_ADMIN_PERMS), asyn
       return [def];
     };
 
+    const assertCanAssignRoles = (assigned: Array<{ id: string; code: string; name: string }>) => {
+      if (req.auth!.isSuperAdmin || req.auth!.permissions.includes('*')) return;
+      for (const r of assigned) {
+        const rp = queryAll<{ permission_code: string }>(
+          `SELECT permission_code FROM role_permissions WHERE role_id = ?`,
+          [r.id],
+        ).map((x) => x.permission_code);
+        const rolePerms =
+          rp.length > 0
+            ? rp
+            : (() => {
+                const row = queryOne<{ permissions_json: string }>(
+                  `SELECT permissions_json FROM roles WHERE id = ?`,
+                  [r.id],
+                );
+                try {
+                  return row ? (JSON.parse(row.permissions_json) as string[]) : [];
+                } catch {
+                  return [];
+                }
+              })();
+        const disallowed = rolePerms.filter(
+          (perm) => perm === '*' || !hasPermissionMatch(req.auth!.permissions, perm),
+        );
+        if (disallowed.length > 0) {
+          throw new AppError(
+            403,
+            `You cannot assign role "${r.name}" because it grants permissions you do not hold`,
+            'PRIVILEGE_ESCALATION_BLOCKED',
+          );
+        }
+      }
+    };
+
     const passwordHash = body.password ? await bcrypt.hash(body.password, 12) : null;
 
     const assignedUserId = withTransaction(() => {
@@ -629,6 +664,7 @@ router.put('/departments/:id/head', requirePermission(...DEPT_ADMIN_PERMS), asyn
         if (willBeSuperAdmin && !req.auth!.isSuperAdmin) {
           throw new AppError(403, 'Only a Super Administrator can assign the Super Administrator role', 'FORBIDDEN');
         }
+        assertCanAssignRoles(roleRows);
         const primaryRole = roleRows.find((r) => r.code === 'DEPARTMENT_HEAD') || roleRows[0];
         targetUserId = newId('usr');
         execute(
@@ -693,6 +729,7 @@ router.put('/departments/:id/head', requirePermission(...DEPT_ADMIN_PERMS), asyn
           if (willBeSuperAdmin && targetUser.is_super_admin !== 1 && !req.auth!.isSuperAdmin) {
             throw new AppError(403, 'Only a Super Administrator can grant the Super Administrator role', 'FORBIDDEN');
           }
+          assertCanAssignRoles(roleRows);
           if (targetUser.is_super_admin === 1 && !willBeSuperAdmin) {
             const cnt = queryOne<{ cnt: number }>(
               `SELECT COUNT(*) AS cnt FROM users WHERE organization_id = ? AND is_super_admin = 1 AND status = 'ACTIVE'`,

@@ -3,6 +3,7 @@
 let inMemoryAccessToken: string | null = null;
 let inMemoryRefreshToken: string | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
+let onForbiddenCallback: (() => void) | null = null;
 
 export function setAuthTokens(accessToken: string | null, refreshToken?: string | null) {
   inMemoryAccessToken = accessToken;
@@ -17,6 +18,10 @@ export function getAccessToken(): string | null {
 
 export function registerUnauthorizedHandler(cb: () => void) {
   onUnauthorizedCallback = cb;
+}
+
+export function registerForbiddenHandler(cb: () => void) {
+  onForbiddenCallback = cb;
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -72,6 +77,10 @@ export async function apiRequest<T = unknown>(
     } else if (onUnauthorizedCallback) {
       onUnauthorizedCallback();
     }
+  }
+
+  if (res.status === 403 && !options.skipAuth && onForbiddenCallback) {
+    onForbiddenCallback();
   }
 
   const text = await res.text();

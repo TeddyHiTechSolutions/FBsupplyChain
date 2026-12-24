@@ -275,10 +275,11 @@ export function PharmacyPage() {
   const medSearchRef = useRef<HTMLInputElement>(null);
 
   const currency = orgSummary?.organization?.currency || 'USD';
-  const phmWarehouses = useMemo(
-    () => orgSummary?.warehouses.filter((w) => w.warehouse_type === 'PHARMACY') || orgSummary?.warehouses || [],
-    [orgSummary],
-  );
+  const phmWarehouses = useMemo(() => {
+    const all = orgSummary?.warehouses || [];
+    const phm = all.filter((w) => w.warehouse_type === 'PHARMACY');
+    return phm.length > 0 ? phm : all;
+  }, [orgSummary]);
   const [selectedWhId, setSelectedWhId] = useState('');
   const activeWhId = selectedWhId || phmWarehouses[0]?.id || '';
   const activeWh = phmWarehouses.find((w) => w.id === activeWhId) || phmWarehouses[0];

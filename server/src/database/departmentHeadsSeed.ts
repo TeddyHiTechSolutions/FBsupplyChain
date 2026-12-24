@@ -149,7 +149,10 @@ export function ensureStandardDepartmentsAndHeads(organizationId: string): void 
         [id, organizationId, headBranch.id, spec.code, spec.name, spec.deptType, spec.costCenterCode],
       );
       dept = { id, code: spec.code, name: spec.name, head_user_id: null };
-    } else if (dept.code !== spec.code || dept.name !== spec.name) {
+    } else if (
+      dept.code !== spec.code ||
+      dept.name !== spec.name
+    ) {
       // Preserve ID so all existing stock balances, batches, transfers & ledger rows stay intact
       const codeTaken = queryOne<{ id: string }>(
         `SELECT id FROM departments WHERE branch_id = ? AND UPPER(code) = ? AND id != ?`,
@@ -161,6 +164,14 @@ export function ensureStandardDepartmentsAndHeads(organizationId: string): void 
           [spec.code, spec.name, spec.deptType, spec.costCenterCode, dept.id],
         );
       }
+    }
+
+    // Keep OR-01 cost center distinct from OPT-01 (legacy seed assigned CC-301 to both)
+    if (spec.code === 'OR-01') {
+      execute(
+        `UPDATE departments SET cost_center_code = ? WHERE id = ? AND (cost_center_code IS NULL OR cost_center_code = 'CC-301')`,
+        [spec.costCenterCode, dept.id],
+      );
     }
 
     // 2. If this department already has an assigned head user that still exists, keep it untouched
@@ -248,9 +259,166 @@ export function ensureStandardDepartmentsAndHeads(organizationId: string): void 
   }
 }
 
+export const APPROVED_DEPARTMENT_CODES = new Set(STANDARD_DEPARTMENTS.map((d) => d.code.toUpperCase()));
+
+/**
+ * Safely consolidates any inventory/operational references from unapproved departments
+ * into OR-01 (Operating Room) and removes all departments outside the 8 approved units.
+ */
+export function pruneToApprovedDepartments(organizationId: string): void {
+  const approvedCodes = Array.from(APPROVED_DEPARTMENT_CODES);
+  const placeholders = approvedCodes.map(() => '?').join(',');
+
+  const extraDepts = queryAll<{ id: string; code: string; name: string }>(
+    `SELECT id, code, name FROM departments WHERE organization_id = ? AND UPPER(code) NOT IN (${placeholders})`,
+    [organizationId, ...approvedCodes],
+  );
+  if (extraDepts.length === 0) return;
+
+  const orDept = queryOne<{ id: string; branch_id: string }>(
+    `SELECT id, branch_id FROM departments WHERE organization_id = ? AND UPPER(code) = 'OR-01' LIMIT 1`,
+    [organizationId],
+  );
+  const targetDeptId = orDept?.id;
+  const now = nowIso();
+
+  for (const extra of extraDepts) {
+    if (targetDeptId) {
+      // 1. Merge department_stock_balances
+      const bals = queryAll<{
+        id: string;
+        product_id: string;
+        qty_on_hand: number;
+        qty_reserved: number;
+        min_stock: number;
+        max_stock: number;
+        reorder_qty: number;
+        avg_unit_cost: number;
+      }>(`SELECT * FROM department_stock_balances WHERE department_id = ?`, [extra.id]);
+
+      for (const b of bals) {
+        const existing = queryOne<{
+          id: string;
+          qty_on_hand: number;
+          qty_reserved: number;
+          avg_unit_cost: number;
+        }>(`SELECT id, qty_on_hand, qty_reserved, avg_unit_cost FROM department_stock_balances WHERE department_id = ? AND product_id = ?`, [
+          targetDeptId,
+          b.product_id,
+        ]);
+        if (existing) {
+          const totalQty = existing.qty_on_hand + b.qty_on_hand;
+          const newAvg =
+            totalQty > 0
+              ? Number(((existing.qty_on_hand * existing.avg_unit_cost + b.qty_on_hand * b.avg_unit_cost) / totalQty).toFixed(4))
+              : existing.avg_unit_cost;
+          execute(
+            `UPDATE department_stock_balances
+             SET qty_on_hand = qty_on_hand + ?, qty_reserved = qty_reserved + ?, avg_unit_cost = ?, updated_at = ?
+             WHERE id = ?`,
+            [b.qty_on_hand, b.qty_reserved, newAvg, now, existing.id],
+          );
+          execute(`DELETE FROM department_stock_balances WHERE id = ?`, [b.id]);
+        } else {
+          execute(`UPDATE department_stock_balances SET department_id = ?, branch_id = ?, updated_at = ? WHERE id = ?`, [
+            targetDeptId,
+            orDept.branch_id,
+            now,
+            b.id,
+          ]);
+        }
+      }
+
+      // 2. Merge department_stock_batches
+      const batches = queryAll<{
+        id: string;
+        product_id: string;
+        batch_number: string;
+        qty_on_hand: number;
+        qty_reserved: number;
+      }>(`SELECT id, product_id, batch_number, qty_on_hand, qty_reserved FROM department_stock_batches WHERE department_id = ?`, [
+        extra.id,
+      ]);
+
+      for (const bt of batches) {
+        const existing = queryOne<{ id: string }>(
+          `SELECT id FROM department_stock_batches WHERE department_id = ? AND product_id = ? AND batch_number = ?`,
+          [targetDeptId, bt.product_id, bt.batch_number],
+        );
+        if (existing) {
+          execute(
+            `UPDATE department_stock_batches SET qty_on_hand = qty_on_hand + ?, qty_reserved = qty_reserved + ? WHERE id = ?`,
+            [bt.qty_on_hand, bt.qty_reserved, existing.id],
+          );
+          execute(`DELETE FROM department_stock_batches WHERE id = ?`, [bt.id]);
+        } else {
+          execute(`UPDATE department_stock_batches SET department_id = ?, branch_id = ? WHERE id = ?`, [
+            targetDeptId,
+            orDept.branch_id,
+            bt.id,
+          ]);
+        }
+      }
+
+      // 3. Re-point ledger, adjustments, requisitions, stock counts, and stock item requests
+      execute(`UPDATE department_stock_ledger SET department_id = ?, branch_id = ? WHERE department_id = ?`, [
+        targetDeptId,
+        orDept.branch_id,
+        extra.id,
+      ]);
+      execute(`UPDATE department_stock_adjustments SET department_id = ?, branch_id = ? WHERE department_id = ?`, [
+        targetDeptId,
+        orDept.branch_id,
+        extra.id,
+      ]);
+      execute(`UPDATE department_requisitions SET department_id = ?, branch_id = ? WHERE department_id = ?`, [
+        targetDeptId,
+        orDept.branch_id,
+        extra.id,
+      ]);
+      execute(`UPDATE department_stock_counts SET department_id = ?, branch_id = ? WHERE department_id = ?`, [
+        targetDeptId,
+        orDept.branch_id,
+        extra.id,
+      ]);
+      execute(`UPDATE stock_item_requests SET department_id = ? WHERE department_id = ?`, [
+        targetDeptId,
+        extra.id,
+      ]);
+
+      // 4. Remove any transfers that would become self-transfers, otherwise re-point
+      const transfers = queryAll<{ id: string; from_department_id: string; to_department_id: string }>(
+        `SELECT id, from_department_id, to_department_id FROM department_transfers WHERE from_department_id = ? OR to_department_id = ?`,
+        [extra.id, extra.id],
+      );
+      for (const tr of transfers) {
+        const nextFrom = tr.from_department_id === extra.id ? targetDeptId : tr.from_department_id;
+        const nextTo = tr.to_department_id === extra.id ? targetDeptId : tr.to_department_id;
+        if (nextFrom === nextTo) {
+          execute(`DELETE FROM department_transfer_items WHERE transfer_id = ?`, [tr.id]);
+          execute(`DELETE FROM department_transfers WHERE id = ?`, [tr.id]);
+        } else {
+          execute(`UPDATE department_transfers SET from_department_id = ?, to_department_id = ? WHERE id = ?`, [
+            nextFrom,
+            nextTo,
+            tr.id,
+          ]);
+        }
+      }
+    }
+
+    // 5. Remove any user access links to unapproved department
+    execute(`DELETE FROM user_department_access WHERE department_id = ?`, [extra.id]);
+
+    // 6. Delete the unapproved department
+    execute(`DELETE FROM departments WHERE id = ?`, [extra.id]);
+  }
+}
+
 export function ensureStandardDepartmentsForAllOrgs(): void {
   const orgs = queryAll<{ id: string }>(`SELECT id FROM organizations`);
   for (const org of orgs) {
     ensureStandardDepartmentsAndHeads(org.id);
+    pruneToApprovedDepartments(org.id);
   }
 }
